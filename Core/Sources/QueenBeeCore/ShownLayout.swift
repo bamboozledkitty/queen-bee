@@ -4,8 +4,8 @@ import Foundation
 /// Where each card is drawn on the canvas.
 ///
 /// An agent card on its summary is drawn compact, and the cards to its right that share its rows close up by the room
-/// it gave back. An open card, one showing its terminal or its settings, is drawn at its own size, or larger to fit
-/// its settings, and the cards to its right move along so it covers none of them. Only the drawing changes: the flow
+/// it gave back. An agent showing its terminal is drawn at its own size. The card whose settings are open becomes
+/// those settings, so it is drawn at their size. The cards to its right move along or close up to suit. Only the drawing changes: the flow
 /// keeps every card's own size and place, and an agent's terminal stays sized to its own size even while hidden.
 public struct ShownLayout: Equatable, Sendable {
     /// An agent card on its summary.
@@ -27,9 +27,7 @@ public struct ShownLayout: Equatable, Sendable {
         for card in flow.cards {
             let own = CGSize(width: card.width, height: card.height)
             var size = card.kind == .agent && faces[card.id] != .terminal ? Self.compactAgent : own
-            if card.id == open, let panelSize {
-                size = CGSize(width: max(size.width, panelSize.width), height: max(size.height, panelSize.height))
-            }
+            if card.id == open, let panelSize { size = panelSize }
             shownSize[card.id] = size
         }
 

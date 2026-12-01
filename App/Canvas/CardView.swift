@@ -280,6 +280,8 @@ class CardView: NSView, NSGestureRecognizerDelegate {
             runBadge.set("", tone: .plain)
         }
         changeBadge.set(context.orchestratorChange ?? "", tone: .accent)
+        // The settings take the card's place, so what it usually shows is put away. Its link dots stay.
+        if body.isHidden != context.isOpen { body.isHidden = context.isOpen }
         overviewName.stringValue = new.name
         // A card still called by its kind's name doesn't need telling twice.
         let said = overviewText.caseInsensitiveCompare(new.name) == .orderedSame ? nil : overviewText
@@ -704,6 +706,8 @@ struct CardContext: Equatable {
     var isTerminalPinned = false
     /// "new" or "changed" when the orchestrator just added or changed the card.
     var orchestratorChange: String?
+    /// The card's settings are open, and drawn in its place: its own title and contents are put away.
+    var isOpen = false
 }
 
 /// A press that begins the instant the button goes down, used to close the hand over something

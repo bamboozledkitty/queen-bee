@@ -49,6 +49,14 @@ import Testing
         #expect(x(layout, check) == check.x)
     }
 
+    @Test func anOpenCardShrinksToItsSettings() {
+        // An agent showing its terminal is wider than its settings; while they are open it is drawn at their size.
+        let (f, _, agent, check, _) = flow()
+        let layout = ShownLayout(flow: f, faces: [agent.id: .terminal], open: agent.id, panelSize: CGSize(width: 320, height: 200))
+        #expect(layout.frames[agent.id]?.size == CGSize(width: 320, height: 200))
+        #expect(x(layout, check) < check.x)
+    }
+
     @Test func anOpenCardGrowsToFitItsSettingsAndMovesWhatFollows() {
         let (f, _, agent, check, _) = flow()
         let layout = ShownLayout(flow: f, faces: [:], open: agent.id, panelSize: CGSize(width: 420, height: 360))

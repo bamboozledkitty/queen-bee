@@ -344,6 +344,12 @@ enum TestHarness {
         case "focus":
             controller.canvas?.testFocus(cardID: cardID)
             return [:]
+        case "clickInCard":
+            // A real click at a spot on a card as drawn, measured from its top left, or from its right or bottom
+            // edge when negative. Says what was under the pointer.
+            guard let cardID else { return ["error": "clickInCard needs card"] }
+            let hit = controller.canvas?.testClick(cardID: cardID, dx: payload["dx"]?.doubleValue ?? 0, dy: payload["dy"]?.doubleValue ?? 0)
+            return ["hit": hit.map(JSONValue.string) ?? .null]
         case "scroll":
             let how = controller.canvas?.testScroll(cardID: cardID, dy: payload["dy"]?.doubleValue ?? -120,
                                                     mode: payload["mode"]?.stringValue ?? "direct", withCommand: payload["command"]?.boolValue ?? false)
@@ -534,6 +540,7 @@ enum TestHarness {
             described["model"] = card.model.map(JSONValue.string) ?? .null
             described["effort"] = card.effort.map(JSONValue.string) ?? .null
             described["width"] = .number(card.width)
+            described["face"] = .string(controller.face(ofCard: card.id) == .terminal ? "terminal" : "summary")
             if let tab = controller.browserTab(forCard: card.id) {
                 described["browser"] = [
                     "url": .string(tab.url), "title": .string(tab.title), "attached": .bool(tab.isAttached),

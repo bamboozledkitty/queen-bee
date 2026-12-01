@@ -10,6 +10,7 @@ Claude Code sessions on Haiku, and checks what the app did.
 
 Scenarios: guard, settings, remote, scroll, pan, fanout, switch, loop, exit, apifail, errors, ask, gates, unasked, subflow, timed, features, deep, browser,
 nobrowser, noclaude, unlist, filekeys.
+`faces` is run only when named: it clicks an agent card's Terminal button and opens its settings in the card.
 `mirror` is run only when named: it checks the copy of a terminal that a paired device is sent.
 `mobile` is run only when named: it runs the iPad app in the iOS Simulator against the test copy. Build it
 first with ./scripts/build-mobile.sh. Its screenshots go to the folder named by QB_E2E_SHOTS, or a new one.
@@ -4830,6 +4831,33 @@ def scenario_scroll(app):
     check("zoom changes the canvas's magnification", abs(m0 - 1.0) < 0.01 and abs(m1 - 0.5) < 0.01, f"{m0} -> {m1}")
 
 
+def scenario_faces(app):
+    print("faces: an agent card shows its summary, and its Terminal button opens its terminal", flush=True)
+    fid = GUARD["id"]
+    app.open_flow(GUARD)
+    app.op(fid, "zoom", to=1.0)
+    app.op(fid, "focus")
+    app.op(fid, "pick")
+    time.sleep(0.6)
+    face = lambda: app.state(fid)["sessions"]["Alice"]["face"]
+    check("an idle agent shows its summary", face() == "summary", face())
+    # The Terminal button sits at the summary's bottom right, above the Error row.
+    hit = app.op(fid, "clickInCard", card="Alice", dx=-44, dy=-36)
+    time.sleep(0.6)
+    check("pressing Terminal on the summary opens the terminal", face() == "terminal", f"{face()} hit={hit}")
+    app.op(fid, "focus")
+    app.op(fid, "pick", card="Alice")
+    time.sleep(0.8)
+    s = app.state(fid)
+    check("clicking an agent's title opens its settings in the card", s["selected"] == ["Alice"], str(s["selected"]))
+    # The terminal button in the settings' header, left of the close button.
+    hit = app.op(fid, "clickInCard", card="Alice", dx=-64, dy=18)
+    time.sleep(0.8)
+    s = app.state(fid)
+    check("the settings' terminal button puts them away and shows the terminal",
+          s["selected"] == [] and face() == "terminal", f"{s['selected']} {face()} hit={hit}")
+
+
 def cpu_seconds(pid):
     """The processor time a process has used so far."""
     out = subprocess.run(["ps", "-o", "time=", "-p", str(pid)], capture_output=True, text=True).stdout.strip()
@@ -7066,7 +7094,7 @@ def main():
                     check(f"{name} ran to the end", False, f"{type(e).__name__}: {e}"[:500])
                 if name == "deep":
                     continue
-                flow_id = (GUARD if name in ("scroll", "settings", "remote", "mirror", "mobile")
+                flow_id = (GUARD if name in ("scroll", "faces", "settings", "remote", "mirror", "mobile")
                            else BROWSER if name.startswith("browser") else FLOWS[name])["id"]
                 if name == "subflow":
                     app.op(INNER["id"], "close")

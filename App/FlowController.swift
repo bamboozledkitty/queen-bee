@@ -1492,7 +1492,11 @@ final class FlowController: ToolHost {
 
     /// Opens an agent card's terminal on the canvas, or folds it back to its summary.
     func setTerminalOpen(_ open: Bool, forCard id: String) {
-        if open { pinnedTerminals.insert(id) } else {
+        if open {
+            pinnedTerminals.insert(id)
+            // The terminal is shown in the card, where its settings would be.
+            if openCardID == id { select(.none) }
+        } else {
             pinnedTerminals.remove(id)
             if focusedCardID == id { focusedCardID = nil }
         }

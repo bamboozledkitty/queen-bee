@@ -2,20 +2,29 @@ import QueenBeeCore
 import SwiftUI
 import QueenBeeDesign
 
-/// Puts the settings of what is selected on the canvas itself: over the card, which grows to hold them while the
-/// cards beside it move along, under a link's middle, or beside several cards. It follows the canvas as it pans
-/// and zooms, and its empty space lets clicks through.
+/// Puts the settings of what is selected on the canvas itself. A card's settings take the card's place: the card is
+/// drawn at their size, with its own contents put away, and the cards beside it move along or close up. A link's sit
+/// under its middle, and several cards' beside them. It follows the canvas as it pans and zooms, and its empty space
+/// lets clicks through.
 struct CardPanelLayer: View {
     let controller: FlowController
 
     var body: some View {
         GeometryReader { space in
             if let spot = anchor {
-                InspectorView(controller: controller)
-                    .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { controller.cardPanelHeight = $0 }
-                    .offset(x: min(max(DS.Space.s, spot.x), max(DS.Space.s, space.size.width - InspectorView.width - DS.Space.s)),
-                            y: min(max(DS.Space.s, spot.y), max(DS.Space.s, space.size.height - controller.cardPanelHeight - DS.Space.s)))
-                    .transition(.opacity.combined(with: .scale(scale: 0.97, anchor: .topLeading)))
+                if case .card = controller.selection {
+                    // Exactly where the card is drawn, so it reads as the card itself, even part off screen.
+                    InspectorView(controller: controller, isCard: true)
+                        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { controller.cardPanelHeight = $0 }
+                        .offset(x: spot.x, y: spot.y)
+                        .transition(.opacity)
+                } else {
+                    InspectorView(controller: controller)
+                        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { controller.cardPanelHeight = $0 }
+                        .offset(x: min(max(DS.Space.s, spot.x), max(DS.Space.s, space.size.width - InspectorView.width - DS.Space.s)),
+                                y: min(max(DS.Space.s, spot.y), max(DS.Space.s, space.size.height - controller.cardPanelHeight - DS.Space.s)))
+                        .transition(.opacity.combined(with: .scale(scale: 0.97, anchor: .topLeading)))
+                }
             }
         }
         .onChange(of: controller.selection) { if controller.selection == .none { controller.cardPanelHeight = 0 } }
@@ -53,6 +62,8 @@ struct CardPanelLayer: View {
 struct InspectorView: View {
     static let width: CGFloat = 320
     let controller: FlowController
+    /// Drawn as the card it belongs to, in its place on the canvas, rather than as a panel floating over it.
+    var isCard = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -76,7 +87,24 @@ struct InspectorView: View {
         .frame(width: Self.width)
         .foregroundStyle(Theme.ink.ui)
         .clipShape(RoundedRectangle(cornerRadius: DS.Radius.m))
-        .floatingPanel()
+        .modifier(PanelLook(isCard: isCard))
+    }
+}
+
+/// A card's settings wear the card's own fill and its selected outline. Anything else's float as a panel.
+private struct PanelLook: ViewModifier {
+    let isCard: Bool
+
+    func body(content: Content) -> some View {
+        if isCard {
+            let shape = RoundedRectangle(cornerRadius: DS.Radius.l, style: .continuous)
+            content
+                .background(Palette.raised.color, in: shape)
+                .clipShape(shape)
+                .overlay(shape.strokeBorder(Palette.accent.color, lineWidth: DS.Stroke.focus))
+        } else {
+            content.floatingPanel()
+        }
     }
 }
 
@@ -313,6 +341,10 @@ private struct CardSettings: View {
             if card.kind == .agent {
                 let session = controller.session(forCard: card.id)
                 Badge(text: session.state.label.lowercased(), tone: session.state.tone)
+                Button { controller.setTerminalOpen(true, forCard: card.id) } label: { Image(systemName: "terminal") }
+                    .buttonStyle(.panel(.quiet))
+                    .accessibilityLabel("Terminal")
+                    .help("Put the settings away and show this agent's terminal")
             } else {
                 Text(card.kind.label)
                     .textRole(.caption)

@@ -338,6 +338,7 @@ final class CanvasView: NSView, NSGestureRecognizerDelegate {
             }
             var context = CardContext()
             context.isSelected = controller.selection.cardIDs.contains(card.id)
+            context.isOpen = controller.openCardID == card.id && controller.cardPanelHeight > 0
             context.isFocused = controller.focusedCardID == card.id
             context.linkedInputs = senders[card.id] != nil
             context.linkedPorts = usedPorts[card.id] ?? []
@@ -959,6 +960,22 @@ final class CanvasView: NSView, NSGestureRecognizerDelegate {
             }
         }
         return window.firstResponder === page
+    }
+
+    func testClick(cardID: String, dx: Double, dy: Double) -> String? {
+        guard let window, let card = shownFlow.card(cardID) else { return nil }
+        let frame = CanvasGeometry.frame(of: card)
+        let spot = CGPoint(x: dx < 0 ? frame.maxX + dx : frame.minX + dx, y: dy < 0 ? frame.maxY + dy : frame.minY + dy)
+        let inWindow = document.convert(spot, to: nil)
+        var chain: [String] = []
+        var view = window.contentView?.hitTest(window.contentView?.superview?.convert(inWindow, from: nil) ?? inWindow)
+        while let v = view, chain.count < 6 { chain.append(String(describing: type(of: v))); view = v.superview }
+        for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+            guard let event = NSEvent.mouseEvent(with: type, location: inWindow, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                                                 windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1) else { continue }
+            window.sendEvent(event)
+        }
+        return chain.joined(separator: " < ")
     }
 
     func testFocus(cardID: String?) {
