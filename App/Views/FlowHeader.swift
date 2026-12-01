@@ -193,7 +193,7 @@ struct FlowHeader: View {
             HStack(spacing: 0) {
                 Button { controller.askToRun() } label: { Label("Run", systemImage: "play.fill") }
                     .buttonStyle(.ds(.primary, joined: .trailing))
-                    .disabled(!controller.canRun)
+                    .disabled(!controller.canRun || controller.previewVersion != nil)
                     .help(runHelp(controller))
                 // The arrow is the other half of the Run button, as the Restart button's arrow is inside it. With
                 // several Start cards it says which one: a plain click on Run uses the selected one, or the first.
@@ -212,7 +212,7 @@ struct FlowHeader: View {
                     .menuIndicator(.hidden)
                     .buttonStyle(.ds(.primary, joined: .leading))
                     .fixedSize()
-                    .disabled(!controller.canRun)
+                    .disabled(!controller.canRun || controller.previewVersion != nil)
                     .accessibilityLabel(several ? "Run from…" : "More ways to run")
                     .help(several ? "This flow has \(controller.startCards.count) Start cards. Choose which one to run from, or rehearse the flow."
                           : "Rehearse the flow: a cheap run on Haiku that leaves your files and your agents' conversations alone")

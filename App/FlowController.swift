@@ -1116,7 +1116,8 @@ final class FlowController: ToolHost {
         // click, the needs-you pill, a notification, the run's line of stops.
         if case .card(let id) = new, isWaitingForAnswer(id) {
             if selection != .none { selection = .none }
-            setTerminalOpen(true, forCard: id)
+            // Not pinned: the terminal is open while the agent waits and while the person types in it, and folds
+            // back to the summary once both are over.
             Task { @MainActor [weak self] in
                 // Once the canvas has drawn the terminal in place.
                 try? await Task.sleep(for: .milliseconds(80))
@@ -2171,6 +2172,9 @@ final class FlowController: ToolHost {
                note: String? = nil, rehearse: Bool = false, lentCopy: RehearsalState? = nil) async -> RunStart {
         guard let engine = readyEngine() else { return RunStart(began: false, status: services.problem ?? "Claude Code isn't ready yet.") }
         if rehearse, isRunning || isStartingRun { return RunStart(began: false, status: Rehearsal.busyRefusal) }
+        // Run is off while an earlier version is on show, but a schedule, the orchestrator or a device can still start
+        // one: the canvas goes back to the flow that is running.
+        if previewVersion != nil { previewVersion = nil }
         runsStarting += 1
         if rehearse { rehearsalStarting = true }
         var began = false
