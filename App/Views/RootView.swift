@@ -206,6 +206,7 @@ struct CanvasControls: View {
                     }
                     RunProgressPill(controller: controller)
                         .padding(.top, DS.Space.s)
+                    OrchestratorChangesBar(controller: controller)
                 }
             }
             .overlay(alignment: .bottomLeading) { StatusStrip(controller: controller, showLog: showLog) }
@@ -264,5 +265,35 @@ struct WelcomeView: View {
                 .keyboardShortcut(.defaultAction)
         }
         .padding(DS.Space.page)
+    }
+}
+
+/// Says what the orchestrator just changed in the flow, while it is marked on the canvas: show it, undo all of it, or
+/// keep it and take the marks away.
+struct OrchestratorChangesBar: View {
+    let controller: FlowController
+
+    var body: some View {
+        let changes = controller.orchestratorChanges
+        if !changes.isEmpty {
+            HStack(spacing: DS.Space.m) {
+                Image(systemName: "sparkles").foregroundStyle(Palette.accent.color).accessibilityHidden(true)
+                Text(changes.count == 1 ? "The orchestrator changed 1 thing" : "The orchestrator changed \(changes.count) things")
+                    .textRole(.label)
+                Button("Show") { controller.canvas?.zoom(toCards: changes.shown) }
+                    .buttonStyle(.ds(.ghost))
+                    .disabled(changes.shown.isEmpty)
+                Button("Undo All") { controller.undoOrchestratorChanges() }
+                    .buttonStyle(.ds(.secondary))
+                Button { controller.keepOrchestratorChanges() } label: { Image(systemName: "xmark") }
+                    .buttonStyle(.ds(.ghost))
+                    .accessibilityLabel("Keep the changes")
+                    .help("Keep the changes and take the marks away")
+            }
+            .padding(.horizontal, DS.Space.m)
+            .padding(.vertical, DS.Space.xs)
+            .floatingPanel()
+            .transition(.opacity)
+        }
     }
 }

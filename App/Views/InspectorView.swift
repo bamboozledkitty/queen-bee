@@ -230,6 +230,21 @@ private struct CardSettings: View {
                 }
             }
 
+            if let change = controller.orchestratorChange(ofCard: card.id) {
+                HStack(spacing: DS.Space.s) {
+                    Text(change == "new" ? "Added by the orchestrator just now." : "Changed by the orchestrator just now.")
+                        .textRole(.caption)
+                    Spacer()
+                    Button("Undo") { controller.undoOrchestratorChange(ofCard: card.id) }
+                        .buttonStyle(.panel())
+                        .help(change == "new" ? "Take this card away again" : "Put this card back as it was")
+                }
+                .foregroundStyle(Palette.accent.color)
+                .padding(.horizontal, DS.Space.m)
+                .padding(.vertical, DS.Space.tight)
+                .background(Palette.accentTint.color)
+                .overlay(alignment: .top) { rule }
+            }
             if let warning = controller.warnings[card.id] {
                 section {
                     Label(warning, systemImage: "exclamationmark.triangle")

@@ -16,10 +16,18 @@ public struct FlowChanges: Equatable, Sendable {
     /// The cards to mark on the canvas: added or changed.
     public var shown: Set<String> { added.union(changed) }
 
-    public static func between(_ old: Flow, _ new: Flow) -> FlowChanges {
+    /// - Parameter ignoringPlaces: leave out where cards sit and the sessions the app starts behind them, so moving
+    ///   a card about, or an agent starting, isn't counted as a change to it.
+    public static func between(_ old: Flow, _ new: Flow, ignoringPlaces: Bool = false) -> FlowChanges {
         var changes = FlowChanges()
-        let before = Dictionary(old.cards.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
-        let after = Dictionary(new.cards.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
+        func key(_ card: Card) -> Card {
+            guard ignoringPlaces else { return card }
+            var c = card
+            c.x = 0; c.y = 0; c.sessionID = nil
+            return c
+        }
+        let before = Dictionary(old.cards.map { ($0.id, key($0)) }, uniquingKeysWith: { a, _ in a })
+        let after = Dictionary(new.cards.map { ($0.id, key($0)) }, uniquingKeysWith: { a, _ in a })
         for (id, card) in after {
             if let was = before[id] { if was != card { changes.changed.insert(id) } } else { changes.added.insert(id) }
         }

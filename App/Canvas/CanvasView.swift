@@ -362,6 +362,7 @@ final class CanvasView: NSView, NSGestureRecognizerDelegate {
                     : hold.needsAllow ? "Waiting for you to let its command run" : "Running its command…"
             }
             context.mark = controller.marks[card.id] ?? RunMark()
+            context.orchestratorChange = controller.orchestratorChange(ofCard: card.id)
             context.isRunning = controller.isRunning
             if card.kind == .agent, let agentView = view as? AgentCardView {
                 // In a rehearsal the card shows its stand-in, whose state is the one that matters to the run.
@@ -407,6 +408,13 @@ final class CanvasView: NSView, NSGestureRecognizerDelegate {
     /// The flow as drawn, and the layout that made it, from the last sync.
     private(set) var shownFlow = Flow(name: "")
     private(set) var shownLayout = ShownLayout(flow: Flow(name: ""), faces: [:])
+
+    /// Zooms so all of `ids` are in view.
+    func zoom(toCards ids: Set<String>) {
+        let frames = shownFlow.cards.filter { ids.contains($0.id) }.map(CanvasGeometry.frame(of:))
+        guard let first = frames.first else { return }
+        fit(frames.dropFirst().reduce(first) { $0.union($1) }.insetBy(dx: -40, dy: -40))
+    }
 
     /// The cards last brought into view, so a card is only moved to when the pick changes.
     private var revealedSelection: Set<String> = []

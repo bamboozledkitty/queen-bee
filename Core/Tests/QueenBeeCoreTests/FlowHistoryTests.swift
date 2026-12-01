@@ -38,6 +38,15 @@ import Testing
         #expect(FlowChanges.between(before, before).isEmpty)
     }
 
+    @Test func movingACardOrStartingAnAgentCanBeLeftOut() throws {
+        let before = try base()
+        var after = before
+        after.cards[0].x += 300
+        after.cards[0].sessionID = "s1"
+        #expect(FlowChanges.between(before, after).changed.count == 1)
+        #expect(FlowChanges.between(before, after, ignoringPlaces: true).isEmpty)
+    }
+
     @Test func revertingAnAddedCardTakesItAndItsLinksAway() throws {
         let before = try base()
         var after = before

@@ -858,6 +858,8 @@ final class FlowController: ToolHost {
     /// the Edit menu calls it. Changes with the same `key` made close together undo as one.
     @discardableResult
     private func perform(_ name: String, key: String? = nil, undoable: Bool = true, _ body: (inout Flow) throws -> Void) -> Bool {
+        // A change of the person's own takes over from what the orchestrator did: its marks go.
+        if !isUndoingOrchestrator { orchestratorBefore = nil }
         var copy = flow
         do {
             try body(&copy)
@@ -1396,6 +1398,69 @@ final class FlowController: ToolHost {
             pinnedTerminals.remove(id)
             if focusedCardID == id { focusedCardID = nil }
         }
+    }
+
+    /// The flow as it was before the orchestrator's latest changes, while the person hasn't changed it since. Nil
+    /// when there is nothing of the orchestrator's to mark.
+    private(set) var orchestratorBefore: Flow?
+    @ObservationIgnored private var isUndoingOrchestrator = false
+
+    /// What the orchestrator changed since `orchestratorBefore`. Moving cards about doesn't count.
+    var orchestratorChanges: FlowChanges {
+        orchestratorBefore.map { FlowChanges.between($0, flow, ignoringPlaces: true) } ?? FlowChanges()
+    }
+
+    /// What the orchestrator did to one card, in a word or two for the card, or nil.
+    func orchestratorChange(ofCard id: String) -> String? {
+        let changes = orchestratorChanges
+        return changes.added.contains(id) ? "new" : changes.changed.contains(id) ? "changed" : nil
+    }
+
+    /// Puts one card back as it was before the orchestrator changed it, leaving its other changes.
+    func undoOrchestratorChange(ofCard id: String) {
+        guard let before = orchestratorBefore else { return }
+        let name = flow.card(id)?.name ?? before.card(id)?.name ?? "card"
+        isUndoingOrchestrator = true
+        defer { isUndoingOrchestrator = false }
+        _ = perform("Undo the Orchestrator's Change to \(name)") { flow in
+            flow = Self.keepingSessions(flow.reverting(card: id, to: before), from: flow)
+        }
+        if orchestratorChanges.isEmpty { orchestratorBefore = nil }
+    }
+
+    /// Puts back everything the orchestrator changed since the person last changed the flow.
+    func undoOrchestratorChanges() {
+        guard let before = orchestratorBefore else { return }
+        let changes = orchestratorChanges
+        isUndoingOrchestrator = true
+        defer { isUndoingOrchestrator = false }
+        _ = perform("Undo the Orchestrator's Changes") { flow in
+            var back = flow
+            for id in changes.added.union(changes.changed).union(changes.removed) { back = back.reverting(card: id, to: before) }
+            // Links it changed between cards it didn't touch go back too.
+            for id in changes.links {
+                back.links.removeAll { $0.id == id }
+                if let old = before.links.first(where: { $0.id == id }), back.card(old.from) != nil, back.card(old.to) != nil {
+                    back.links.append(old)
+                }
+            }
+            flow = Self.keepingSessions(back, from: flow)
+        }
+        orchestratorBefore = nil
+    }
+
+    /// Stops marking the orchestrator's changes, keeping them.
+    func keepOrchestratorChanges() { orchestratorBefore = nil }
+
+    /// `flow` with the sessions the app has started since kept, so putting a card back doesn't cut its agent's
+    /// conversation loose.
+    private static func keepingSessions(_ flow: Flow, from now: Flow) -> Flow {
+        var flow = flow
+        flow.orchestratorSessionID = now.orchestratorSessionID
+        for i in flow.cards.indices {
+            if let session = now.card(flow.cards[i].id)?.sessionID { flow.cards[i].sessionID = session }
+        }
+        return flow
     }
 
     /// How tall the settings open on a card are, on screen, so the canvas can make room for them.
@@ -3193,6 +3258,8 @@ final class FlowController: ToolHost {
     /// scheduled flow does turns its schedules off.
     private func takeUnseen(_ copy: Flow, from device: String?, undo name: String, key: String?, within window: TimeInterval = 1.5) {
         let old = flow
+        // The orchestrator's changes are marked on the canvas until the person makes one of their own.
+        if device == nil, orchestratorBefore == nil { orchestratorBefore = old }
         if device != nil { holdBackAgents(in: copy, newSince: old) }
         flow = copy
         withdrawConsents(changedFrom: old, by: device)

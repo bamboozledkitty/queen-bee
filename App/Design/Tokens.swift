@@ -54,6 +54,7 @@ enum Theme {
         static let textMuted = Palette.textMuted.platform
         static let textFaint = Palette.textFaint.platform
         static let accent = Palette.accent.platform
+        static let accentTint = Palette.accentTint.platform
 
         static let live = Palette.live.platform
         static let liveTint = Palette.liveTint.platform
