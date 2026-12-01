@@ -181,8 +181,30 @@ class App:
             time.sleep(0.5)
         self.op(fid, "select")
         agents = [c["name"] for c in flow["cards"] if c["kind"] == "agent"]
-        return self.wait(fid, lambda s: all(s["sessions"].get(a, {}).get("state") == "idle" for a in agents),
-                         timeout, f"sessions of {flow['name']} to be idle")
+        answered = set()
+
+        def ready(state):
+            # Claude Code asks whether to trust a folder it hasn't seen, which a new scratch project is. Each agent's
+            # card shows the question, and it is answered as a person would: down to "Yes, I trust this folder",
+            # then Return, since the question starts on "No, exit".
+            # The orchestrator is asked the same in its own terminal.
+            starting = {name: state["sessions"].get(name, {}).get("state") for name in agents}
+            starting["orchestrator"] = state.get("orchestrator", {}).get("state")
+            for name, now in starting.items():
+                if name in answered or now != "starting":
+                    continue
+                screen = " ".join(self.op(fid, "terminal", card=name).get("screen", [])).lower()
+                if "trust this folder" in screen:
+                    self.op(fid, "keys", card=name, text="\x1b[B")
+                    time.sleep(0.5)
+                    self.op(fid, "keys", card=name, text="\r")
+                    answered.add(name)
+            # The orchestrator starts after the agents, so its question can come once they are ready: keep watching
+            # until it has started or its question is answered.
+            orchestrator_settled = starting["orchestrator"] != "starting" or "orchestrator" in answered
+            return orchestrator_settled and all(state["sessions"].get(a, {}).get("state") == "idle" for a in agents)
+
+        return self.wait(fid, ready, timeout, f"sessions of {flow['name']} to be idle")
 
     def quit(self):
         if self.pid:
