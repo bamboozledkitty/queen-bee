@@ -68,6 +68,9 @@ final class FlowController: ToolHost {
     var selection: Selection = .none
     /// The agent card whose terminal has the keyboard.
     var focusedCardID: String?
+    /// Agent cards whose terminal the person opened from the card. The rest show their summary unless the agent
+    /// needs them or they are typing in it (`face(of:)`).
+    var pinnedTerminals: Set<String> = []
     private(set) var log: [LogLine] = []
     /// Each End card's latest final answer.
     private(set) var results: [String: String] = [:]
@@ -1367,6 +1370,30 @@ final class FlowController: ToolHost {
 
     /// What a card shows: its stand-in while it has one, else its own session.
     func shownSession(forCard id: String) -> TerminalSession { standIns[id] ?? session(forCard: id) }
+
+    /// What an agent card shows: its summary, or its terminal while the agent needs the person, while they type in
+    /// it, or after they opened it from the card.
+    func face(ofCard id: String) -> CardFace {
+        let session = shownSessionIfAny(forCard: id)
+        return CardFace.of(state: session?.state, awaitingAnswer: awaitingAnswer.contains(id),
+                           isFocused: focusedCardID == id, isPinnedOpen: pinnedTerminals.contains(id),
+                           isSlowToStart: session?.isSlowToStart ?? false)
+    }
+
+    /// Opens an agent card's terminal on the canvas, or folds it back to its summary.
+    func setTerminalOpen(_ open: Bool, forCard id: String) {
+        if open { pinnedTerminals.insert(id) } else {
+            pinnedTerminals.remove(id)
+            if focusedCardID == id { focusedCardID = nil }
+        }
+    }
+
+    /// Where each card is drawn: agents on their summary compact, and cards level with one that grew moved along.
+    var shownLayout: ShownLayout {
+        var faces: [String: CardFace] = [:]
+        for card in flow.cards where card.kind == .agent { faces[card.id] = face(ofCard: card.id) }
+        return ShownLayout(flow: flow, faces: faces)
+    }
 
     /// The same, without making a session for a card that has none yet: for views and reports, which only look.
     func shownSessionIfAny(forCard id: String) -> TerminalSession? { standIns[id] ?? sessions[id] }

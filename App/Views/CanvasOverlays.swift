@@ -253,7 +253,7 @@ struct Minimap: View {
     private struct Mark { var rect: CGRect; var failed: Bool; var live: Bool; var waiting: Bool; var selected: Bool; var isAgent: Bool }
 
     private var marks: [Mark] {
-        let flow = controller.flow
+        let flow = controller.shownLayout.apply(to: controller.flow)
         let waiting = Set(controller.cardsNeedingYou.map(\.id))
         let selected = controller.selection.cardIDs
         func isLive(_ card: Card) -> Bool {

@@ -149,7 +149,7 @@ class CardView: NSView, NSGestureRecognizerDelegate {
     private let iconView = NSImageView()
     private let nameLabel = NSTextField(labelWithString: "")
     private let runBadge = BadgeLabel()
-    private let resizeGrip = ResizeGripView()
+    let resizeGrip = ResizeGripView()
     /// Covers the card when the canvas is zoomed too far out to read: the name, large, and a
     /// word on what the card is doing. It is also the handle the card is dragged by then.
     private let overview = OverviewView()
@@ -642,6 +642,14 @@ struct CardContext: Equatable {
     /// A Start card's schedule is one the person has turned on.
     var isArmed = false
     var mark = RunMark()
+    /// An agent card's face: its summary, or its live terminal.
+    var face: CardFace = .summary
+    /// The card's own size in the flow, which an agent's terminal keeps even while the card is drawn compact.
+    var ownSize: CGSize = .zero
+    /// The agent's latest reply, for its summary.
+    var lastReply: String?
+    /// The person opened the terminal from the card.
+    var isTerminalPinned = false
 }
 
 /// A press that begins the instant the button goes down, used to close the hand over something

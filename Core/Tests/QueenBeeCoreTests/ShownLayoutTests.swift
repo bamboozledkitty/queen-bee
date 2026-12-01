@@ -9,6 +9,7 @@ import Testing
         #expect(CardFace.of(state: .idle, awaitingAnswer: true, isFocused: false, isPinnedOpen: false) == .terminal)
         #expect(CardFace.of(state: .working, awaitingAnswer: false, isFocused: true, isPinnedOpen: false) == .terminal)
         #expect(CardFace.of(state: nil, awaitingAnswer: false, isFocused: false, isPinnedOpen: true) == .terminal)
+        #expect(CardFace.of(state: .starting, awaitingAnswer: false, isFocused: false, isPinnedOpen: false, isSlowToStart: true) == .terminal)
     }
 
     @Test func anythingElseShowsTheSummary() {
@@ -19,41 +20,44 @@ import Testing
 }
 
 @Suite struct ShownLayoutTests {
-    /// Start, then an agent, then an If, side by side on one row, with an End far below.
+    /// Start, an agent at its own size, and an If, side by side on one row 40 points apart, with an End far below.
     private func flow() -> (Flow, start: Card, agent: Card, check: Card, end: Card) {
         let start = Card.make(kind: .start, name: "Start", x: 0, y: 0)
-        let agent = Card.make(kind: .agent, name: "Writer", x: 300, y: 0)
-        let check = Card.make(kind: .ifElse, name: "Short?", x: 600, y: 0)
+        let agent = Card.make(kind: .agent, name: "Writer", x: 280, y: 0)
+        let check = Card.make(kind: .ifElse, name: "Short?", x: 280 + agent.width + 40, y: 0)
         let end = Card.make(kind: .end, name: "Done", x: 600, y: 900)
         return (Flow(name: "F", cards: [start, agent, check, end]), start, agent, check, end)
     }
 
-    @Test func anAgentOnItsSummaryIsCompact() {
-        let (f, _, agent, _, _) = flow()
+    private func x(_ layout: ShownLayout, _ card: Card) -> Double { Double(layout.frames[card.id]!.minX) }
+
+    @Test func anAgentOnItsSummaryIsCompactAndWhatFollowsClosesUp() {
+        let (f, start, agent, check, end) = flow()
         let layout = ShownLayout(flow: f, faces: [:])
         #expect(layout.frames[agent.id]?.size == ShownLayout.compactAgent)
-        #expect(layout.shifts.isEmpty)
-    }
-
-    @Test func anAgentShowingItsTerminalKeepsItsOwnSizeAndMovesWhatIsLevelWithIt() {
-        let (f, start, agent, check, end) = flow()
-        let layout = ShownLayout(flow: f, faces: [agent.id: .terminal])
-        #expect(layout.frames[agent.id] == CGRect(x: 300, y: 0, width: agent.width, height: agent.height))
-        // The If moves along until it sits the usual gap clear of the grown agent.
-        #expect(layout.shifts[check.id] == agent.x + agent.width + ShownLayout.gap - check.x)
-        #expect(layout.shifts[start.id] == nil)
+        #expect(x(layout, check) == agent.x + Double(ShownLayout.compactAgent.width) + 40)
+        #expect(layout.shifts[start.id] == nil && layout.shifts[agent.id] == nil)
         #expect(layout.shifts[end.id] == nil, "a card below the agent's rows stays put")
     }
 
-    @Test func anOpenCardGrowsToFitItsSettings() {
-        let (f, _, _, check, _) = flow()
-        let layout = ShownLayout(flow: f, faces: [:], open: check.id, panelSize: CGSize(width: 420, height: 360))
-        #expect(layout.frames[check.id]?.size == CGSize(width: 420, height: 360))
+    @Test func anAgentShowingItsTerminalIsDrawnAsTheFlowHasIt() {
+        let (f, _, agent, check, _) = flow()
+        let layout = ShownLayout(flow: f, faces: [agent.id: .terminal])
+        #expect(layout.frames[agent.id] == CGRect(x: agent.x, y: 0, width: agent.width, height: agent.height))
+        #expect(layout.shifts.isEmpty)
+        #expect(x(layout, check) == check.x)
     }
 
-    @Test func cardsThatAlreadySatCloseStayAsPlaced() {
-        var a = Card.make(kind: .prompt, name: "A", x: 0, y: 0)
-        a.width = 240
+    @Test func anOpenCardGrowsToFitItsSettingsAndMovesWhatFollows() {
+        let (f, _, agent, check, _) = flow()
+        let layout = ShownLayout(flow: f, faces: [:], open: agent.id, panelSize: CGSize(width: 420, height: 360))
+        #expect(layout.frames[agent.id]?.size == CGSize(width: 420, height: 360))
+        #expect(x(layout, check) == agent.x + 420 + 40)
+    }
+
+    @Test func aCardNeverComesToCoverOneItWasClearOf() {
+        // Two cards 10 points apart stay 10 apart, not the usual gap.
+        let a = Card.make(kind: .prompt, name: "A", x: 0, y: 0)
         let b = Card.make(kind: .prompt, name: "B", x: 250, y: 0)
         let layout = ShownLayout(flow: Flow(name: "F", cards: [a, b]), faces: [:])
         #expect(layout.shifts.isEmpty)
@@ -62,18 +66,17 @@ import Testing
     @Test func movesCarryOnDownTheRow() {
         let (f0, _, agent, check, _) = flow()
         var f = f0
-        let after = Card.make(kind: .end, name: "After", x: 900, y: 0)
+        let after = Card.make(kind: .end, name: "After", x: check.x + check.width + 60, y: 0)
         f.cards.append(after)
-        let layout = ShownLayout(flow: f, faces: [agent.id: .terminal])
-        let checkFrame = layout.frames[check.id]!, afterFrame = layout.frames[after.id]!
-        #expect(Double(afterFrame.minX) == Double(checkFrame.maxX) + ShownLayout.gap)
+        let layout = ShownLayout(flow: f, faces: [:])
+        #expect(layout.shifts[after.id] == layout.shifts[check.id])
+        #expect(layout.shifts[check.id] == Double(ShownLayout.compactAgent.width) - agent.width)
     }
 
     @Test func storedTakesTheMoveOff() {
-        let (f, _, agent, check, _) = flow()
-        let layout = ShownLayout(flow: f, faces: [agent.id: .terminal])
-        let drawn = layout.frames[check.id]!
-        let back = layout.stored(x: drawn.minX + 10, y: drawn.minY, of: check.id)
+        let (f, _, _, check, _) = flow()
+        let layout = ShownLayout(flow: f, faces: [:])
+        let back = layout.stored(x: x(layout, check) + 10, y: 0, of: check.id)
         #expect(back.x == check.x + 10)
     }
 

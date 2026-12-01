@@ -13,8 +13,11 @@ public enum CardFace: Equatable, Sendable {
     ///   - awaitingAnswer: its turn ended on a question for the person.
     ///   - isFocused: the person's keyboard is in its terminal.
     ///   - isPinnedOpen: the person opened its terminal from the card.
-    public static func of(state: SessionState?, awaitingAnswer: Bool, isFocused: Bool, isPinnedOpen: Bool) -> CardFace {
-        if state == .needsYou || awaitingAnswer || isFocused || isPinnedOpen { return .terminal }
+    ///   - isSlowToStart: its session hasn't said it's ready for a while, which is often Claude Code asking whether
+    ///     to trust the folder before any hook can say so.
+    public static func of(state: SessionState?, awaitingAnswer: Bool, isFocused: Bool, isPinnedOpen: Bool,
+                          isSlowToStart: Bool = false) -> CardFace {
+        if state == .needsYou || awaitingAnswer || isFocused || isPinnedOpen || isSlowToStart { return .terminal }
         return .summary
     }
 }
