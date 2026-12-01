@@ -18,6 +18,7 @@ All notable changes to Queen Bee are listed here. The format follows
 - Cards the orchestrator just added or changed are outlined, with "new" or "changed" on them, and a bar says how many things it changed, with Show, Undo All, and ✕ to keep them. A card's settings and its right-click menu undo the change to that card alone. The marks go when you make a change of your own; moving cards about doesn't count.
 - A card wired so that a run would get stuck there is outlined in red, and the flow's header names the first such problem, reading the flow from the top left, with how many there are. Click it to go to the card. A card's settings now also say when its Flow card points at a flow that isn't in the project.
 - The canvas shows the way a run went: where an If, Switch, Approval or other card sent the message one way, the other ways and the cards only they lead to fade. A card at work has a bright stretch of outline travelling round it. With Reduce Motion on, it keeps a steady outline.
+- Deleting a card with several ways out, such as an If or an Approval, asks first when those ways lead to cards that nothing else reaches, and names them.
 
 ### Fixed
 

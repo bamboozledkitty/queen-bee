@@ -977,6 +977,22 @@ final class FlowController: ToolHost {
     }
 
     /// Asks before something stops agents in the middle of their work. True to go ahead.
+    /// Deleting a card with several ways out, such as an If, can leave the cards they led to with nothing leading to
+    /// them. Asks first, naming those cards. Undo brings everything back either way.
+    private func mayLeaveUnreached(_ ids: Set<String>) -> Bool {
+        let left = unreachedAfterDeleting(ids, in: flow).compactMap { flow.card($0)?.name }
+        guard !left.isEmpty, !TestHarness.isEnabled else { return true }
+        let names = Self.namesList(left)
+        let deleting = ids.count == 1 ? flow.card(ids.first!)?.name ?? "this card" : "these cards"
+        let alert = NSAlert()
+        alert.alertStyle = .warning
+        alert.messageText = "Delete \(deleting)?"
+        alert.informativeText = "Its ways out lead to \(names). \(left.count == 1 ? "It stays" : "They stay") on the canvas, but nothing will lead to \(left.count == 1 ? "it" : "them") until you link \(left.count == 1 ? "it" : "them") again. You can undo this."
+        alert.addButton(withTitle: "Delete")
+        alert.addButton(withTitle: "Cancel")
+        return alert.runModal() == .alertFirstButtonReturn
+    }
+
     private func mayStop(_ agents: [Card], doing action: String) -> Bool {
         guard !agents.isEmpty, !TestHarness.isEnabled else { return true }
         let list = Self.namesList(agents.map(\.name))
@@ -1316,7 +1332,8 @@ final class FlowController: ToolHost {
 
     func deleteSelection() {
         let doomed = flow.cards.filter { selection.cardIDs.contains($0.id) }
-        guard mayStop(doomed.filter(isBusy), doing: doomed.count > 1 ? "Delete Cards" : "Delete Card") else { return }
+        guard mayStop(doomed.filter(isBusy), doing: doomed.count > 1 ? "Delete Cards" : "Delete Card"),
+              mayLeaveUnreached(Set(doomed.map(\.id))) else { return }
         switch selection {
         case .card(let id): perform("Delete Card") { try $0.removeCard(id) }
         case .link(let id): perform("Delete Link") { try $0.removeLink(id) }
