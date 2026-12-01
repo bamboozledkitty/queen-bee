@@ -3078,7 +3078,8 @@ def scenario_terminals():
         check("Terminal opens it on the card at its own size, with Summary to fold it back",
               card.get("face") == "terminal" and card.get("terminalHidden") is False and abs(card.get("width", 0) - 480) < 1
               and (card.get("summary") or {}).get("canFold") is True and (card.get("faceAt") or {}).get("opens") is False, str({k: card.get(k) for k in ("face", "width", "summary")}))
-        s = play(3, "-qbTapFace", "Agent", also=lambda s: shown_card(s, "Agent").get("face") == "summary")
+        # Zoomed to the card: with its terminal open the flow is wider, and fitted whole on an iPhone the cards are too small for their buttons.
+        s = play(3, "-qbZoomCard", "Agent", "-qbTapFace", "Agent", also=lambda s: shown_card(s, "Agent").get("face") == "summary")
         check("and Summary folds it back", shown_card(s, "Agent").get("face") == "summary", str(shown_card(s, "Agent").get("face")))
 
         s = play(3, "-qbZoom", "0.6", also=lambda s: abs((s.get("canvas") or {}).get("zoom", 1) - 0.6) < 0.01)

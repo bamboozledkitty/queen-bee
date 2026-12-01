@@ -734,12 +734,16 @@ enum DebugLaunch {
         if defaults.bool(forKey: "qbEdit") { canvas.client.setEditing(true) }
         if let name = defaults.string(forKey: "qbTapFace"), let card = flow.cards.first(where: { $0.name == name }) {
             Task { @MainActor in
-                // Once the card has laid out its buttons where the zoom just put it.
-                try? await Task.sleep(for: .milliseconds(300))
-                guard let agent = canvas.cardViews[card.id] as? AgentCardView else { return }
-                agent.layoutIfNeeded()
-                guard let target = agent.faceTarget(zoom: canvas.scrollView.zoomScale) else { return }
-                canvas.tap(at: CGPoint(x: target.reach.midX, y: target.reach.midY))
+                // Once the canvas on screen has the card, laid out where the zoom put it. On an iPhone that can be a
+                // moment after the flow was first placed.
+                for _ in 0..<50 {
+                    try? await Task.sleep(for: .milliseconds(200))
+                    guard let view = model.view, let agent = view.cardViews[card.id] as? AgentCardView, view.window != nil else { continue }
+                    agent.layoutIfNeeded()
+                    guard let target = agent.faceTarget(zoom: view.scrollView.zoomScale) else { continue }
+                    view.tap(at: CGPoint(x: target.reach.midX, y: target.reach.midY))
+                    return
+                }
             }
         }
         guard let wanted = defaults.string(forKey: "qbSelect") else { return }
