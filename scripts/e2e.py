@@ -199,7 +199,10 @@ class App:
                     time.sleep(0.5)
                     self.op(fid, "keys", card=name, text="\r")
                     answered.add(name)
-            return all(state["sessions"].get(a, {}).get("state") == "idle" for a in agents)
+            # The orchestrator starts after the agents, so its question can come once they are ready: keep watching
+            # until it has started or its question is answered.
+            orchestrator_settled = starting["orchestrator"] != "starting" or "orchestrator" in answered
+            return orchestrator_settled and all(state["sessions"].get(a, {}).get("state") == "idle" for a in agents)
 
         return self.wait(fid, ready, timeout, f"sessions of {flow['name']} to be idle")
 
