@@ -419,6 +419,12 @@ final class CanvasView: NSView, NSGestureRecognizerDelegate {
         fit(frames.dropFirst().reduce(first) { $0.union($1) }.insetBy(dx: -40, dy: -40))
     }
 
+    /// Gives the keyboard to an agent card's terminal: in a rehearsal, its stand-in's.
+    func focusTerminal(ofCard id: String) {
+        guard let terminal = controller?.shownSessionIfAny(forCard: id)?.view else { return }
+        window?.makeFirstResponder(terminal)
+    }
+
     /// The cards last brought into view, so a card is only moved to when the pick changes.
     private var revealedSelection: Set<String> = []
 

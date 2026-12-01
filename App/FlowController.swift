@@ -1109,6 +1109,19 @@ final class FlowController: ToolHost {
     func select(_ new: Selection) {
         // An earlier version on show is only looked at.
         if previewVersion != nil, new != .none { return }
+        // An agent waiting on the person is answered in its terminal, so going to it shows the terminal and gives
+        // it the keyboard, rather than opening its settings over the question. This covers every way there: a
+        // click, the needs-you pill, a notification, the run's line of stops.
+        if case .card(let id) = new, isWaitingForAnswer(id) {
+            if selection != .none { selection = .none }
+            setTerminalOpen(true, forCard: id)
+            Task { @MainActor [weak self] in
+                // Once the canvas has drawn the terminal in place.
+                try? await Task.sleep(for: .milliseconds(80))
+                self?.canvas?.focusTerminal(ofCard: id)
+            }
+            return
+        }
         if new != .none { showsFlowSettings = false }
         if selection != new { selection = new }
     }
@@ -1461,6 +1474,13 @@ final class FlowController: ToolHost {
         return CardFace.of(state: session?.state, awaitingAnswer: awaitingAnswer.contains(id),
                            isFocused: focusedCardID == id, isPinnedOpen: pinnedTerminals.contains(id),
                            isSlowToStart: session?.isSlowToStart ?? false)
+    }
+
+    /// An agent whose terminal is asking the person something: a permission, a question, or whether to trust the folder.
+    func isWaitingForAnswer(_ id: String) -> Bool {
+        guard flow.card(id)?.kind == .agent else { return false }
+        let session = shownSessionIfAny(forCard: id)
+        return session?.state == .needsYou || awaitingAnswer.contains(id) || session?.isSlowToStart == true
     }
 
     /// Opens an agent card's terminal on the canvas, or folds it back to its summary.
