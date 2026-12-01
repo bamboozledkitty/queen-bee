@@ -117,6 +117,13 @@ private extension CardPatch {
         #expect(history.versions().count == 1)
     }
 
+    @Test func nothingJoinsTheFirstVersion() throws {
+        let history = temporary()
+        try history.record(try flow(["A"]), by: .person, at: Date(timeIntervalSince1970: 1000))
+        try history.record(try flow(["A", "B"]), by: .person, at: Date(timeIntervalSince1970: 1010))
+        #expect(history.versions().map(\.summary) == ["Added B", "First version"])
+    }
+
     @Test func changesByOneAuthorCloseTogetherJoin() throws {
         let history = temporary()
         try history.record(try flow(["A"]), by: .person, at: Date(timeIntervalSince1970: 1000))

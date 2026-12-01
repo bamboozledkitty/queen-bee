@@ -787,6 +787,8 @@ final class FlowController: ToolHost {
     func open() {
         guard !isOpen else { return }
         history.prune(before: Date.now.addingTimeInterval(-FlowHistory.keepFor))
+        // The flow as it was before anything is changed, so the first change can be gone back on too.
+        try? history.record(flow, by: .person, at: .now)
         isOpen = true
         isClosed = false
         // Opened by somebody: every agent in it starts, whoever added the card.
@@ -1151,6 +1153,7 @@ final class FlowController: ToolHost {
     /// Puts each card at its origin plus `offset`. Part of a drag, so it is undone with the drag.
     func moveCards(from origins: [String: CGPoint], by offset: CGSize) {
         guard previewVersion == nil else { return }
+        lastAuthor = .person
         // The whole group stops at the canvas's edge together, so it keeps its shape.
         guard let left = origins.values.map(\.x).min(), let top = origins.values.map(\.y).min() else { return }
         let dx = max(offset.width, CardView.farLeft - left), dy = max(offset.height, CardView.farLeft - top)
@@ -1394,6 +1397,8 @@ final class FlowController: ToolHost {
         // Each save is kept as a version, joined with the last one when it is the same author's and close behind.
         // A history that can't be written doesn't stop the flow being saved.
         try? history.record(flow, by: lastAuthor, at: .now)
+        // What comes next is the person's unless the orchestrator or a device says otherwise.
+        lastAuthor = .person
     }
 
     // MARK: History

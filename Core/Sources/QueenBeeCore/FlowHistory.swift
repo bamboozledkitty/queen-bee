@@ -69,7 +69,9 @@ public struct FlowHistory: Sendable {
         let all = versions(limit: 2)
         let newest = all.first
         if let newest, Self.comparable(newest.flow) == Self.comparable(flow) { return nil }
-        let joins = newest.map { $0.author == author && now.timeIntervalSince($0.at) < Self.joinWithin } ?? false
+        // The first version is where the history starts from, so nothing joins it: the flow as it was before any
+        // change stays to go back to.
+        let joins = all.count > 1 && newest.map { $0.author == author && now.timeIntervalSince($0.at) < Self.joinWithin } ?? false
         let base = joins ? (all.count > 1 ? all[1].flow : nil) : newest?.flow
         let summary = base.map { FlowChanges.between($0, flow).describe(old: $0, new: flow) } ?? "First version"
         let version = FlowVersion(id: Flow.newID(), at: now, author: author, summary: summary, flow: flow)
