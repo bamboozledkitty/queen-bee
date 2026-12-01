@@ -155,6 +155,20 @@ struct FlowHeader: View {
             .help("Go to the card that is waiting on you")
         } else if controller.isRunning {
             StatusPill((controller.isRehearsing ? "Rehearsing" : "Running") + RunsList.handOffs(controller.handOffs), tone: .live)
+        } else if let problem = controller.firstProblem, let card = controller.flow.card(problem.cardID) {
+            // The flow reads top to bottom, left to right, and so do its problems: the first one is named, and Show
+            // goes to it. Fixing it moves this on to the next.
+            Button {
+                controller.showsFlowSettings = false
+                controller.select(.card(card.id))
+                controller.canvas?.zoom(toCard: card.id)
+            } label: {
+                StatusPill((problem.count == 1 ? "1 problem: " : "\(problem.count) problems: ") + "\(card.name): \(problem.text)", tone: .fail)
+                    .lineLimit(1)
+                    .frame(maxWidth: 420)
+            }
+            .buttonStyle(.plain)
+            .help("Go to the card with this problem")
         }
         // The branch the flow works on, or its worktree's: one place for the whole flow.
         if let chip = controller.workplaceChip {

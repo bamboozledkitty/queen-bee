@@ -245,7 +245,7 @@ private struct CardSettings: View {
                 .background(Palette.accentTint.color)
                 .overlay(alignment: .top) { rule }
             }
-            if let warning = controller.warnings[card.id] {
+            if let warning = controller.allWarnings[card.id] {
                 section {
                     Label(warning, systemImage: "exclamationmark.triangle")
                         .textRole(.caption)

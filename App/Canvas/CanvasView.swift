@@ -306,7 +306,7 @@ final class CanvasView: NSView, NSGestureRecognizerDelegate {
         shownLayout = layout
         shownFlow = flow
         // Wiring warnings, plus the ones about Flow cards, which need the whole project and so are worked out once.
-        let warnings = controller.warnings.merging(controller.nestingWarnings) { own, _ in own }
+        let warnings = controller.allWarnings
         linkLayer.flow = flow
         linkLayer.passes = controller.linkPasses
         linkLayer.liveLinkIDs = controller.liveLinkIDs

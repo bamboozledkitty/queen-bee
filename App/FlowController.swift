@@ -1463,6 +1463,14 @@ final class FlowController: ToolHost {
         return flow
     }
 
+    /// Every card's wiring problem, those about Flow cards included.
+    var allWarnings: [String: String] { warnings.merging(nestingWarnings) { own, _ in own } }
+
+    /// The problem the header names, nearest the top left, and how many there are.
+    var firstProblem: (cardID: String, text: String, count: Int)? {
+        QueenBeeCore.firstProblem(in: flow, warnings: allWarnings)
+    }
+
     /// How tall the settings open on a card are, on screen, so the canvas can make room for them.
     var cardPanelHeight: CGFloat = 0
 

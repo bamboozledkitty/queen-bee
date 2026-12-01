@@ -398,6 +398,8 @@ class CardView: NSView, NSGestureRecognizerDelegate {
         }
         if context.isFocused || context.isSelected { return (Theme.Canvas.accent, DS.Stroke.focus) }
         if context.mark.failed { return (Theme.Canvas.fail, DS.Stroke.link) }
+        // A card wired so that a run would get stuck there.
+        if context.warning != nil { return (Theme.Canvas.fail, DS.Stroke.link) }
         if context.orchestratorChange != nil { return (Theme.Canvas.accent, DS.Stroke.link) }
         if context.isLive { return (Theme.Canvas.live, DS.Stroke.link) }
         return (Theme.Canvas.outline, DS.Stroke.hairline)
