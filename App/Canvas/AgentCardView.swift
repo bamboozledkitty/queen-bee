@@ -121,6 +121,9 @@ private struct AgentSummary: View {
 /// The strip over an open terminal: what the agent is set to, and the way back to its summary.
 private struct TerminalStrip: View {
     var reason: String?
+    /// The terminal is open because the person opened it or is typing in it, so it can fold back. While the agent
+    /// waits on them it stays open, and Summary isn't offered.
+    var canFold = true
     var onSummary: () -> Void
 
     var body: some View {
@@ -129,9 +132,11 @@ private struct TerminalStrip: View {
                 Text(reason).textRole(.caption).foregroundStyle(Palette.textFaint.color).lineLimit(1)
             }
             Spacer(minLength: 0)
-            Button("Summary", action: onSummary)
-                .buttonStyle(.ds(.ghost))
-                .help("Fold this card back to its summary. The agent keeps going.")
+            if canFold {
+                Button("Summary", action: onSummary)
+                    .buttonStyle(.ds(.ghost))
+                    .help("Fold this card back to its summary. The agent keeps going.")
+            }
         }
         .padding(.horizontal, DS.Space.s)
         .padding(.vertical, DS.Space.xxs)
@@ -301,9 +306,10 @@ final class AgentCardView: CardView {
             onTerminal: { [weak self] in self?.canvas?.controller?.setTerminalOpen(true, forCard: id) },
             onRestart: { [weak self] in self?.canvas?.controller?.startSession(forCard: id) },
             onStart: { [weak self] in self?.startSession() })
+        let waitsOnYou = state == .needsYou || asked != nil || context.isSlowToStart
         let reason: String? = state == .needsYou ? "Waiting for your answer"
             : asked != nil ? "Asked you a question" : nil
-        terminalStrip.rootView = TerminalStrip(reason: reason) { [weak self] in
+        terminalStrip.rootView = TerminalStrip(reason: reason, canFold: !waitsOnYou) { [weak self] in
             guard let self, let controller = self.canvas?.controller else { return }
             controller.setTerminalOpen(false, forCard: id)
             self.canvas?.takeFocus()
@@ -350,7 +356,7 @@ final class AgentCardView: CardView {
         }
         startButton.frame.size = startButton.fittingSize
         startButton.frame.origin = CGPoint(x: left.minX + (left.width - startButton.frame.width) / 2,
-                                           y: inStrip ? DS.Space.xs : (left.height - startButton.frame.height) / 2)
+                                           y: left.minY + (inStrip ? DS.Space.xs : (left.height - startButton.frame.height) / 2))
         // The strip sits above the terminal, not over it, so the foot of the terminal stays in view.
         var area = terminalHolder.bounds.insetBy(dx: 6, dy: 4)
         if inStrip {
