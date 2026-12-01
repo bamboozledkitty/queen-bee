@@ -125,3 +125,20 @@ private func id(_ name: String, _ flow: Flow) -> String { flow.resolveCard(name)
         #expect(flow.cards.filter { $0.name == "Writer" }.count == 1)
     }
 }
+
+@Suite struct LatestReplyTests {
+    @Test func theNewestMessageOnAnyLinkOutOfTheCard() throws {
+        let flow = try welcomeFlow()
+        let writer = id("Writer", flow), short = id("Short?", flow)
+        let out = flow.links(from: writer)[0].id, into = flow.links(into: writer).first { $0.from != short }!.id
+        let yes = flow.links(from: short).first { $0.port == "yes" }!.id, no = flow.links(from: short).first { $0.port == "no" }!.id
+        let t = Date(timeIntervalSince1970: 0)
+        var messages = [into: [LinkMessage(date: t.addingTimeInterval(9), from: "Start", text: "not the writer's")]]
+        #expect(latestReply(of: writer, in: flow, messages: messages) == nil)
+        messages[out] = [LinkMessage(date: t, from: "Writer", text: "first"), LinkMessage(date: t.addingTimeInterval(5), from: "Writer", text: "second")]
+        #expect(latestReply(of: writer, in: flow, messages: messages) == "second")
+        messages[yes] = [LinkMessage(date: t.addingTimeInterval(1), from: "Short?", text: "older")]
+        messages[no] = [LinkMessage(date: t.addingTimeInterval(2), from: "Short?", text: "newer")]
+        #expect(latestReply(of: short, in: flow, messages: messages) == "newer")
+    }
+}

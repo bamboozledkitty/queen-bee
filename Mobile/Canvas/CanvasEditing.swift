@@ -106,7 +106,9 @@ extension CanvasView {
             let frame = CanvasGeometry.frame(of: card)
             return TouchEdit.CardTargets(
                 id: card.id, frame: frame, titleHeight: CanvasGeometry.titleHeight,
-                grip: CGRect(x: frame.maxX - side, y: frame.maxY - side, width: side, height: side),
+                // An agent on its summary is drawn compact, and isn't resized.
+                grip: content.contexts[card.id]?.face == .summary && card.kind == .agent ? .null
+                    : CGRect(x: frame.maxX - side, y: frame.maxY - side, width: side, height: side),
                 outputs: ports(of: card).map { .init(port: $0, point: CanvasGeometry.outputPoint(of: card, port: $0)) })
         }
     }
@@ -170,13 +172,13 @@ extension CanvasView {
             // Dragging one of several selected cards moves them all. Dragging any other card moves it alone.
             // It doesn't select, so a card's details don't open under the finger on the way.
             let picked = model.selection.cardIDs
-            edit.begin(.move(frames: frames(picked.contains(id) ? picked : [id]), lead: id), at: point)
+            edit.begin(.move(frames: frames(picked.contains(id) ? picked : [id]), lead: id, shifts: content.layout.shifts), at: point)
         case .moveGroup(let id):
             guard let group = (flow.groups ?? []).first(where: { $0.id == id }) else { return false }
             let all = frames(Set(group.cardIDs))
             // The group settles by where its top-left card lands.
             guard let lead = all.min(by: { ($0.value.minX, $0.value.minY) < ($1.value.minX, $1.value.minY) })?.key else { return false }
-            edit.begin(.move(frames: all, lead: lead), at: point)
+            edit.begin(.move(frames: all, lead: lead, shifts: content.layout.shifts), at: point)
         case .resize(let id):
             guard let card = flow.card(id) else { return false }
             edit.begin(.resize(cardID: id, start: CanvasGeometry.frame(of: card)), at: point)
@@ -200,15 +202,20 @@ extension CanvasView {
         guard let gesture = edit.gesture, let flow = client.mirror.snapshot?.flow else { return }
         let start = edit.grabbedAt, travel = CGPoint(x: point.x - start.x, y: point.y - start.y)
         switch gesture {
-        case .move(let frames, let lead):
+        case .move(let frames, let lead, let shifts):
             guard let leading = frames[lead] else { return }
-            // Settled against the cards on show that aren't being dragged, where the Mac has them now.
-            let others = flow.cards.filter { frames[$0.id] == nil && !content.folded.contains($0.id) }.map(CanvasGeometry.frame(of:))
+            // Settled against the cards on show that aren't being dragged, where they are drawn: beside an agent on its
+            // summary that is moved along from where the flow has them. The cards dragged are snapped where they are
+            // drawn too, and the drawing's move taken off again for the flow. The moves are the ones from when the drag
+            // began, as `frames` is, so the two agree however the cards are drawn while the finger is down.
+            let others = content.cards.filter { frames[$0.id] == nil && !content.folded.contains($0.id) }.map(CanvasGeometry.frame(of:))
             var now = frames
             if edit.snaps {
-                let moved = TouchEdit.moved(frames.mapValues(\.origin), lead: leading, by: travel, others: others,
+                let drawnOrigins = Dictionary(uniqueKeysWithValues: frames.map { ($0.key, CGPoint(x: $0.value.minX + (shifts[$0.key] ?? 0), y: $0.value.minY)) })
+                let drawnLead = leading.offsetBy(dx: shifts[lead] ?? 0, dy: 0)
+                let moved = TouchEdit.moved(drawnOrigins, lead: drawnLead, by: travel, others: others,
                                             grid: CanvasGeometry.gridStep, zoom: scrollView.zoomScale)
-                for (id, place) in moved.places { now[id]?.origin = place }
+                for (id, place) in moved.places { now[id]?.origin = CGPoint(x: place.x - (shifts[id] ?? 0), y: place.y) }
                 edit.carry(now, drag: .move, in: flow.id, guides: moved.guides)
             } else {
                 // Snapping off, as with Option held on the Mac: the cards go exactly where the finger takes them.
@@ -224,12 +231,13 @@ extension CanvasView {
             edit.carry([id: CGRect(origin: start.origin, size: size)], drag: .resize(cardID: id), in: flow.id)
             client.dragMoved()
         case .link(let cardID, let port):
-            showPendingLink(from: cardID, port: port, to: point, in: flow)
+            // Where the cards are drawn, which for one beside a compact agent isn't quite where it sits in the flow.
+            showPendingLink(from: cardID, port: port, to: point, in: content.layout.apply(to: flow))
         case .box(let base):
             let box = CGRect(x: min(start.x, point.x), y: min(start.y, point.y), width: abs(travel.x), height: abs(travel.y))
             edit.marquee = box
             // Cards folded away in a group can't be seen, so a box drawn over where they were doesn't take them.
-            let inside = flow.cards.filter { !content.folded.contains($0.id) && CanvasGeometry.frame(of: $0).intersects(box) }.map(\.id)
+            let inside = content.cards.filter { !content.folded.contains($0.id) && CanvasGeometry.frame(of: $0).intersects(box) }.map(\.id)
             model.select(.of(base.union(inside)))
         }
     }

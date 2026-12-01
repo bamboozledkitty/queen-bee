@@ -99,3 +99,26 @@ import Testing
         #expect(shown.card(agent.id)?.instructions == agent.instructions)
     }
 }
+
+@Suite struct SlowStartWatchTests {
+    @Test func aSessionStartingForTwentySecondsIsSlowAndOneThatIsReadyIsNot() {
+        var watch = SlowStartWatch()
+        let t0 = Date(timeIntervalSince1970: 1000)
+        var seen = watch.note(["a": .starting, "b": .idle], at: t0)
+        #expect(seen.slow.isEmpty)
+        #expect(seen.next == t0.addingTimeInterval(CardFace.slowToStartAfter))
+        seen = watch.note(["a": .starting, "b": .starting], at: t0.addingTimeInterval(10))
+        #expect(seen.slow.isEmpty)
+        #expect(seen.next == t0.addingTimeInterval(CardFace.slowToStartAfter))
+        seen = watch.note(["a": .starting, "b": .starting], at: t0.addingTimeInterval(20))
+        #expect(seen.slow == ["a"])
+        #expect(seen.next == t0.addingTimeInterval(30))
+        // Ready, then starting again: the clock starts over.
+        seen = watch.note(["a": .idle, "b": .starting], at: t0.addingTimeInterval(31))
+        #expect(seen.slow == ["b"])
+        #expect(seen.next == nil)
+        seen = watch.note(["a": .starting, "b": .working], at: t0.addingTimeInterval(32))
+        #expect(seen.slow.isEmpty)
+        #expect(seen.next == t0.addingTimeInterval(52))
+    }
+}

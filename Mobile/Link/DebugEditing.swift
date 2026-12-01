@@ -52,6 +52,9 @@ enum DebugEditing {
         let rest = parts.dropFirst().joined(separator: ":")
         func flow() -> Flow? { client.mirror.snapshot?.flow }
         func card(_ name: String) -> Card? { flow()?.cards.first { $0.name == name } }
+        /// A card where it is drawn, which beside an agent on its summary isn't quite where it sits in the flow. A
+        /// finger goes where the card is drawn.
+        func drawn(_ name: String) -> Card? { client.canvas.view?.content.cards.first { $0.name == name } ?? card(name) }
         func cards(_ names: String) -> [String] { names.split(separator: ",").compactMap { card(String($0))?.id } }
         func group(_ name: String) -> CardGroup? { (flow()?.groups ?? []).first { $0.name == name } }
         func numbers(_ text: String) -> [Double] { text.split(separator: ",").compactMap { Double($0) } }
@@ -66,7 +69,7 @@ enum DebugEditing {
         /// Where a finger goes for something named as `down:` names it.
         func point(_ place: String, on view: CanvasView) -> CGPoint? {
             let named = place.split(separator: "/", maxSplits: 2, omittingEmptySubsequences: false).map(String.init)
-            guard named.count > 1 else { return card(place).map { CGPoint(x: $0.x + $0.width / 2, y: $0.y + CanvasGeometry.titleHeight / 2) } }
+            guard named.count > 1 else { return drawn(place).map { CGPoint(x: $0.x + $0.width / 2, y: $0.y + CanvasGeometry.titleHeight / 2) } }
             switch named[0] {
             case "at":
                 let at = numbers(named[1])
@@ -74,11 +77,11 @@ enum DebugEditing {
             case "group":
                 return view.groupViews.values.first { $0.look.group.name == named[1] }.map { CGPoint(x: $0.handle.midX, y: $0.handle.midY) }
             case "link":
-                guard let flow = flow(), let index = Int(named[1]), flow.links.indices.contains(index),
+                guard let flow = flow().map({ view.content.layout.apply(to: $0) }), let index = Int(named[1]), flow.links.indices.contains(index),
                       let route = CanvasGeometry.route(of: flow.links[index], in: flow) else { return nil }
                 return LinkRouter.labelPoint(of: route)
             default:
-                guard let card = card(named[1]) else { return nil }
+                guard let card = drawn(named[1]) else { return nil }
                 let frame = CanvasGeometry.frame(of: card)
                 switch named[0] {
                 case "title": return CGPoint(x: frame.midX, y: frame.minY + CanvasGeometry.titleHeight / 2)
@@ -161,7 +164,7 @@ enum DebugEditing {
             }
         case "over":
             return {
-                guard let view = await canvas(), let card = card(rest) else { return nil }
+                guard let view = await canvas(), let card = drawn(rest) else { return nil }
                 let frame = CanvasGeometry.frame(of: card)
                 await drag(to: CGPoint(x: frame.midX, y: frame.midY), moves: 3, on: view)
                 return nil
@@ -203,7 +206,7 @@ enum DebugEditing {
             }
         case "link":
             return {
-                guard let view = await canvas(), parts.count > 2, let target = card(parts[2]), down("port/\(parts[1])", on: view) else { return "No drag began." }
+                guard let view = await canvas(), parts.count > 2, let target = drawn(parts[2]), down("port/\(parts[1])", on: view) else { return "No drag began." }
                 let frame = CanvasGeometry.frame(of: target)
                 await drag(to: CGPoint(x: frame.midX, y: frame.midY), moves: 3, on: view)
                 return await lift(on: view)

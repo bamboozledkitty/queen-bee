@@ -41,7 +41,7 @@ final class TerminalSession: NSObject {
     /// such as whether to trust the folder, or it may be stuck. Nothing is typed into it meanwhile.
     private(set) var isSlowToStart = false
     /// How long a session may take to say it is ready before its card says so.
-    static let slowToStartAfter: Duration = .seconds(20)
+    static let slowToStartAfter: Duration = .seconds(CardFace.slowToStartAfter)
     /// The session's last finished reply, as its turn-end reported it.
     var lastReply: String?
     /// The card settings this session was started with. A running session keeps these until
