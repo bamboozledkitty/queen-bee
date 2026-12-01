@@ -159,6 +159,10 @@ public enum DS {
         public static let travelDuration: TimeInterval = 0.3
         /// One step of the dashes marching along a live link.
         public static let march: TimeInterval = 0.8
+        /// Once round a card at work, for the bright stretch that travels its outline.
+        public static let sweep: TimeInterval = 1.6
+        /// How much of the outline the bright stretch covers.
+        public static let sweepLength: CGFloat = 0.18
 
         /// Springs with no bounce, so a change that is interrupted carries on from where it was.
         public static let quick: Animation = .snappy(duration: quickDuration, extraBounce: 0)

@@ -78,6 +78,8 @@ enum Theme {
         static let standardDuration = DS.Motion.standardDuration
         static let travelDuration = DS.Motion.travelDuration
         static let march = DS.Motion.march
+        static let sweep = DS.Motion.sweep
+        static let sweepLength = DS.Motion.sweepLength
 
         /// False when the person has asked the Mac for less motion.
         static var isAllowed: Bool { !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion }

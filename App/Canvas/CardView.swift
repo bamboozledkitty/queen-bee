@@ -151,6 +151,9 @@ class CardView: NSView, NSGestureRecognizerDelegate {
     private let iconView = NSImageView()
     private let nameLabel = NSTextField(labelWithString: "")
     private let runBadge = BadgeLabel()
+    /// A short bright stretch of outline that travels round a card at work. With Reduce Motion on, the card keeps its
+    /// steady live outline instead.
+    private let sweep = CAShapeLayer()
     /// "new" or "changed" on a card the orchestrator just added or changed.
     private let changeBadge = BadgeLabel()
     let resizeGrip = ResizeGripView()
@@ -200,6 +203,13 @@ class CardView: NSView, NSGestureRecognizerDelegate {
         nameLabel.textColor = Theme.Canvas.text
         nameLabel.lineBreakMode = .byTruncatingTail
         titleBar.addSubview(nameLabel)
+        sweep.fillColor = nil
+        sweep.lineWidth = DS.Stroke.focus
+        sweep.lineCap = .round
+        sweep.strokeStart = 0
+        sweep.strokeEnd = Theme.Motion.sweepLength
+        sweep.isHidden = true
+        body.layer?.addSublayer(sweep)
         titleBar.addSubview(runBadge)
         titleBar.addSubview(changeBadge)
         changeBadge.toolTip = "The orchestrator did this just now. Right-click the card to undo it."
@@ -420,7 +430,35 @@ class CardView: NSView, NSGestureRecognizerDelegate {
         let tint = context.mark.failed ? Theme.Canvas.failTint : context.isLive ? Theme.Canvas.liveTint : Theme.Canvas.card
         overview.layer?.ease("backgroundColor", to: tint.cgColor, animated: hasDrawn)
         updateContentLayers()
+        updateSweep()
         hasDrawn = true
+    }
+
+    private func updateSweep() {
+        let shows = context.isLive && !context.isSelected && !context.isFocused && Theme.Motion.isAllowed
+        sweep.isHidden = !shows
+        guard shows, let layer = body.layer else {
+            sweep.removeAnimation(forKey: "sweep")
+            return
+        }
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        sweep.frame = layer.bounds
+        sweep.path = CGPath(roundedRect: layer.bounds.insetBy(dx: 1, dy: 1), cornerWidth: layer.cornerRadius,
+                            cornerHeight: layer.cornerRadius, transform: nil)
+        sweep.strokeColor = Theme.Canvas.live.cgColor
+        CATransaction.commit()
+        guard sweep.animation(forKey: "sweep") == nil else { return }
+        // Both ends travel round together, so the bright stretch keeps its length.
+        let travel = CAAnimationGroup()
+        let start = CABasicAnimation(keyPath: "strokeStart")
+        start.fromValue = 0; start.toValue = 1 - Theme.Motion.sweepLength
+        let end = CABasicAnimation(keyPath: "strokeEnd")
+        end.fromValue = Theme.Motion.sweepLength; end.toValue = 1
+        travel.animations = [start, end]
+        travel.duration = Theme.Motion.sweep
+        travel.repeatCount = .infinity
+        sweep.add(travel, forKey: "sweep")
     }
 
     /// Subclasses colour their own layers here.

@@ -17,6 +17,7 @@ All notable changes to Queen Bee are listed here. The format follows
 - A card's settings open on the canvas, on the card itself, instead of in a panel in the corner. The card grows to hold them, the cards beside it move along, and the rest of the flow steps back until you close them with ✕, Esc or a click on the canvas. A link's settings open under its middle, with Add a step on this link to put a new card between the two it joins. An Approval, Script or Delay card that starts waiting on you opens its settings by itself, so Approve, Allow and Send now are right there.
 - Cards the orchestrator just added or changed are outlined, with "new" or "changed" on them, and a bar says how many things it changed, with Show, Undo All, and ✕ to keep them. A card's settings and its right-click menu undo the change to that card alone. The marks go when you make a change of your own; moving cards about doesn't count.
 - A card wired so that a run would get stuck there is outlined in red, and the flow's header names the first such problem, reading the flow from the top left, with how many there are. Click it to go to the card. A card's settings now also say when its Flow card points at a flow that isn't in the project.
+- The canvas shows the way a run went: where an If, Switch, Approval or other card sent the message one way, the other ways and the cards only they lead to fade. A card at work has a bright stretch of outline travelling round it. With Reduce Motion on, it keeps a steady outline.
 
 ### Fixed
 

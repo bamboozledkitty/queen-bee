@@ -310,6 +310,9 @@ final class CanvasView: NSView, NSGestureRecognizerDelegate {
         linkLayer.flow = flow
         linkLayer.passes = controller.linkPasses
         linkLayer.liveLinkIDs = controller.liveLinkIDs
+        // Where the run on show didn't go: the other side of each choice it made, and what only that side reaches.
+        let untaken = QueenBeeCore.untaken(in: flow, marks: controller.marks)
+        linkLayer.untakenLinkIDs = untaken.links
         if case .link(let id) = controller.selection { linkLayer.selectedLinkID = id } else { linkLayer.selectedLinkID = nil }
 
         // Who feeds each card and which outputs each card uses, worked out once rather than once per card.
@@ -385,7 +388,7 @@ final class CanvasView: NSView, NSGestureRecognizerDelegate {
             if card.kind == .start { context.isArmed = controller.isArmed(card) }
             if !view.isCurrent(card: card, context: context) { view.update(card: card, context: context) }
             // While one card's settings are open on the canvas, the rest of the flow steps back.
-            let dimmed = controller.openCardID.map { $0 != card.id } ?? false
+            let dimmed = (controller.openCardID.map { $0 != card.id } ?? false) || untaken.cards.contains(card.id)
             let alpha: CGFloat = dimmed ? Theme.Canvas.dimmedAlpha : 1
             if view.alphaValue != alpha { view.alphaValue = alpha }
         }

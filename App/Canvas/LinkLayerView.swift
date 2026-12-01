@@ -24,6 +24,8 @@ final class LinkLayerView: NSView {
     var passes: [String: Int] = [:] { didSet { if passes != oldValue { needsDisplay = true } } }
     /// Links a message is travelling now.
     var liveLinkIDs: Set<String> = [] { didSet { if liveLinkIDs != oldValue { refresh() } } }
+    /// Links the run on show turned away from, drawn faded.
+    var untakenLinkIDs: Set<String> = [] { didSet { if untakenLinkIDs != oldValue { needsDisplay = true } } }
     /// The route of a link being dragged out of a port, not made yet.
     var pending: [CGPoint]? { didSet { needsDisplay = true } }
 
@@ -98,7 +100,9 @@ final class LinkLayerView: NSView {
             let live = liveLinkIDs.contains(link.id)
             let count = passes[link.id] ?? 0
             // At rest a link is quiet, so the cards it joins stay the thing to look at.
-            let color = selected ? Theme.Canvas.accent : live ? Theme.Canvas.live : count > 0 ? Theme.Canvas.pass : Theme.Canvas.textFaint
+            var color = selected ? Theme.Canvas.accent : live ? Theme.Canvas.live : count > 0 ? Theme.Canvas.pass : Theme.Canvas.textFaint
+            // A way the run didn't go steps back, so the way it did go reads at a glance.
+            if !selected, untakenLinkIDs.contains(link.id) { color = color.withAlphaComponent(Theme.Canvas.dimmedAlpha) }
             // The marching layer draws a live link's line; here it only gets its arrowhead.
             if !live || selected {
                 ctx.addPath(LinkRouter.path(through: points))
