@@ -16,6 +16,10 @@ struct CanvasBanners: View {
                 if let banner = snapshot.run.banner, client.canvas.viewedRun == nil { FailureBanner(text: banner) }
                 let waiting = WaitingCard.all(in: snapshot)
                 if !waiting.isEmpty { NeedsYouBanner(waiting: waiting) }
+                // With nothing waiting and no run going, the first wiring problem, as the Mac's header names it.
+                else if !snapshot.run.isRunning, client.canvas.viewedRun == nil, let problem = client.firstProblem {
+                    ProblemBanner(problem: problem)
+                }
                 if let run = client.canvas.viewedRun {
                     EarlierRunNotice(run: run)
                         .padding(.horizontal, Theme.Space.m)
@@ -132,5 +136,48 @@ struct WorkplaceTag: View {
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("Works on \(text)")
         .accessibilityHint("Where this flow works. It is changed on your Mac.")
+    }
+}
+
+/// The first problem in how the flow is wired, read top to bottom and left to right, and how many there are. A tap goes
+/// to the card. Fixing it moves the line on to the next.
+private struct ProblemBanner: View {
+    @Environment(RemoteClient.self) private var client
+    let problem: (cardID: String, name: String, text: String, count: Int)
+
+    var body: some View {
+        let words = (problem.count == 1 ? "1 problem: " : "\(problem.count) problems: ") + "\(problem.name): \(problem.text)"
+        Button {
+            client.canvas.select(.card(problem.cardID))
+            client.canvas.centre(onCard: problem.cardID)
+        } label: {
+            HStack(alignment: .firstTextBaseline, spacing: Theme.Space.s) {
+                Image(systemName: "exclamationmark.triangle").dsIcon(DS.IconSize.xl).accessibilityHidden(true)
+                Text(words)
+                    .textRole(.label)
+                    .lineLimit(2)
+                    .truncationMode(.tail)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .foregroundStyle(Theme.failInk.ui)
+            .padding(.horizontal, Theme.Space.m)
+            .padding(.vertical, Theme.Space.s)
+            .frame(minHeight: Theme.Touch.target)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .floatingPanel()
+        .accessibilityHint("Goes to the card with this problem.")
+    }
+}
+
+extension RemoteClient {
+    /// The first wiring problem in the open flow, for the line over the canvas. Nil when there is none.
+    var firstProblem: (cardID: String, name: String, text: String, count: Int)? {
+        guard let flow = mirror.snapshot?.flow else { return nil }
+        let siblings = openFlow?.project.flows ?? []
+        let warnings = QueenBeeCore.warnings(for: flow, among: siblings.map { (id: $0.id, name: $0.name) })
+        guard let first = QueenBeeCore.firstProblem(in: flow, warnings: warnings), let card = flow.card(first.cardID) else { return nil }
+        return (card.id, card.name, first.text, first.count)
     }
 }

@@ -29,11 +29,13 @@ enum DebugCanned {
     static let freshCount = 40
 
     static func play(_ client: RemoteClient) async {
-        // The size the Mac would give a terminal in a card this big: whole characters of the same type.
+        // The size the Mac would give a terminal in a card this big: whole characters of the same type, in the room left
+        // under the title, the strip over the terminal and the Error row at the foot.
         let card = (width: 480.0, height: 300.0)
         let probe = TerminalMount()
         probe.size(cols: 80, rows: 24)
-        let cols = Int((card.width - 12) / probe.cell.width), rows = Int((card.height - CanvasGeometry.titleHeight - 8) / probe.cell.height)
+        let cols = Int((card.width - 12) / probe.cell.width), rows = Int((card.height - CanvasGeometry.titleHeight - CanvasGeometry.portRowHeight
+                                                                       - AgentCardView.stripHeight - 8) / probe.cell.height)
 
         var flow = Flow(id: flowID, name: "Canned", cards: [
             Card(id: "start001", kind: .start, name: "Start", x: 60, y: 150, width: 240, height: 120),

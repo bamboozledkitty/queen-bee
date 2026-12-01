@@ -54,6 +54,10 @@ final class CanvasView: UIView, UIScrollViewDelegate, UIGestureRecognizerDelegat
         var isEditing: Bool
         /// The card a link being dragged is over, and whether it would take the link.
         var drop: LinkDropTarget?
+        /// What the summaries say the agents last passed on.
+        var messages: [String: [LinkMessage]]
+        /// The terminals opened on their cards, and the agents slow to start.
+        var faces: FaceInputs
     }
 
     /// Room at the canvas's edges that something floats over, on top of the bars the system puts there.
@@ -166,16 +170,22 @@ final class CanvasView: UIView, UIScrollViewDelegate, UIGestureRecognizerDelegat
         overlayView.show(guides: edit.guides, marquee: edit.marquee)
         linkLayer.pending = edit.pendingLink?.points
         let selection = model.selection
+        model.noteSessions(snapshot.run.sessions)
+        #if DEBUG
+        DebugLaunch.openNamedTerminals(model, flow: snapshot.flow)
+        #endif
+        let faces = FaceInputs(pinned: model.openTerminals, slow: model.slowToStart)
         let now = Inputs(flow: shown.flow, run: snapshot.run, lastRun: snapshot.runs.last,
                          siblings: client.openFlow?.project.flows ?? [], selection: selection, viewed: viewed, buttons: abilities.cards,
                          isEditing: edit.isOn(for: snapshot.flow.id),
-                         drop: edit.pendingLink.flatMap { link in link.over.map { LinkDropTarget(cardID: $0, accepts: link.accepts) } })
+                         drop: edit.pendingLink.flatMap { link in link.over.map { LinkDropTarget(cardID: $0, accepts: link.accepts) } },
+                         messages: snapshot.messages, faces: faces)
         // Most of what the Mac sends is terminal output and log lines, which change nothing here.
         guard now != inputs else { return }
         let isNew = inputs == nil
         inputs = now
         apply(CanvasContent(shown, siblings: now.siblings, selection: selection, viewed: viewed, buttons: now.buttons,
-                            isEditing: now.isEditing, drop: now.drop))
+                            isEditing: now.isEditing, drop: now.drop, faces: faces))
         if isNew {
             awaitsPlacing = true
             setNeedsLayout()
@@ -345,6 +355,16 @@ final class CanvasView: UIView, UIScrollViewDelegate, UIGestureRecognizerDelegat
             card.kind == .agent && card.browser == true && !content.folded.contains(card.id) && CanvasGeometry.frame(of: card).intersects(visible)
         }
         client.browsers.canvasShows(Set(shown.map(\.id)))
+    }
+
+    /// The agent card whose Terminal or Summary a tap at a canvas point is on, if any, and which it asks for.
+    private func faceTarget(at point: CGPoint) -> (id: String, open: Bool)? {
+        let zoom = scrollView.zoomScale
+        for (id, view) in cardViews where !content.folded.contains(id) {
+            guard let agent = view as? AgentCardView, let target = agent.faceTarget(zoom: zoom), target.reach.contains(point) else { continue }
+            return (id, target.opens)
+        }
+        return nil
     }
 
     /// The agent card whose browser's "open full screen" mark a tap at a canvas point is on, if any.
@@ -663,7 +683,9 @@ final class CanvasView: UIView, UIScrollViewDelegate, UIGestureRecognizerDelegat
 
     /// What a tap at a canvas point does.
     func tap(at point: CGPoint) {
-        if let id = browserExpandTarget(at: point) {
+        if let face = faceTarget(at: point) {
+            model.setTerminalOpen(face.open, forCard: face.id)
+        } else if let id = browserExpandTarget(at: point) {
             model.expandBrowser?(id)
         } else if let key = expandTarget(at: point) {
             model.expandTerminal?(key)
@@ -687,6 +709,7 @@ final class CanvasView: UIView, UIScrollViewDelegate, UIGestureRecognizerDelegat
         let point = touch.location(in: document)
         if let edits = editingTakes(gestureRecognizer, at: point) { return edits }
         return item(at: point) == .none && expandTarget(at: point) == nil && browserExpandTarget(at: point) == nil && pressTarget(at: point) == nil
+            && faceTarget(at: point) == nil
     }
 
     /// What a tap at a canvas point is on. Something the finger is squarely on wins: a card, then a group's
@@ -757,7 +780,18 @@ final class CanvasView: UIView, UIScrollViewDelegate, UIGestureRecognizerDelegat
                 let frame = document.convert(button.drawn, to: nil)
                 return ["title": button.title, "enabled": button.isEnabled, "x": frame.midX, "y": frame.midY, "width": frame.width, "height": frame.height]
             }
+            // Faded because the run on show didn't come this way, and outlined for a wiring problem.
+            entry["untaken"] = view.context.isUntaken
+            entry["alpha"] = view.restingAlpha
+            entry["problem"] = view.context.warning ?? NSNull()
             if let agent = view as? AgentCardView {
+                entry["face"] = agent.face == .terminal ? "terminal" : "summary"
+                entry["summary"] = agent.summaryShown
+                entry["terminalHidden"] = agent.terminalHolder.isHidden
+                if let target = agent.faceTarget(zoom: zoom) {
+                    let middle = document.convert(CGPoint(x: target.reach.midX, y: target.reach.midY), to: nil)
+                    entry["faceAt"] = ["x": middle.x, "y": middle.y, "opens": target.opens]
+                }
                 entry["hasTerminal"] = agent.terminal != nil
                 // Where the card's terminal goes, on screen, to set against where the terminal is drawn.
                 // Before the card is first laid out there is no such place, and no number for it.
@@ -795,6 +829,8 @@ final class CanvasView: UIView, UIScrollViewDelegate, UIGestureRecognizerDelegat
             // How many times each link has fired in the run on show, and the links a message is on now.
             "passes": Dictionary(uniqueKeysWithValues: content.links.filter { $0.look.count > 0 }.map { ($0.id, $0.look.count) }),
             "live": content.links.filter(\.look.isLive).map(\.id),
+            "untakenLinks": content.links.filter(\.look.isUntaken).map(\.id),
+            "firstProblem": client.firstProblem.map { ["card": $0.name, "text": $0.text, "count": $0.count] as [String: Any] } ?? NSNull(),
             "groups": groupViews.count,
             "groupActions": Dictionary(uniqueKeysWithValues: groupViews.values.map { ($0.look.group.name, ($0.accessibilityCustomActions ?? []).map(\.name)) }),
             "linkActions": linkLayer.debugActions,

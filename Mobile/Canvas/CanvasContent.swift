@@ -27,6 +27,27 @@ nonisolated struct CardContext: Equatable {
     var isEditing = false
     /// A link is being dragged over the card, and this is whether the card would take it.
     var linkDrop = LinkDrop.none
+    /// An agent card's face: its summary, or its terminal.
+    var face: CardFace = .summary
+    /// The card's own size in the flow, which an agent's terminal keeps while the card is drawn compact.
+    var ownSize: CGSize = .zero
+    /// What the agent last passed on in the run on show, for its summary.
+    var lastReply: String?
+    /// The terminal is open only because the person opened it, so Summary folds it back. While the agent waits on
+    /// them, or has a browser to watch, it stays open.
+    var canFold = false
+    /// Why the terminal is open, said above it.
+    var terminalReason: String?
+    /// The run on show turned away before it got here, so the card steps back.
+    var isUntaken = false
+}
+
+/// What decides each agent card's face on this device besides what the Mac sends.
+nonisolated struct FaceInputs: Equatable {
+    /// The cards whose terminal the person opened on the card.
+    var pinned: Set<String> = []
+    /// The agents whose sessions have been starting for a while.
+    var slow: Set<String> = []
 }
 
 /// What a card under a link that is being dragged says about taking it. The Mac's `LinkDrop`.
@@ -50,6 +71,8 @@ nonisolated struct LinkLook: Equatable {
     var count = 0
     /// Which cards it joins, for VoiceOver, which can't see the line.
     var spoken = ""
+    /// The run on show didn't go this way, so the link steps back.
+    var isUntaken = false
 }
 
 /// How one group is drawn.
@@ -76,6 +99,9 @@ nonisolated struct CanvasContent: Equatable {
     /// Cards folded away inside a group.
     var folded: Set<String> = []
     var isEditing = false
+    /// Where each card is drawn, which `cards` already has: agents on their summary compact, and the cards beside
+    /// them closed up or moved along. Edits are made where the card sits in the flow, by `layout.stored`.
+    var layout = ShownLayout(flow: Flow(name: ""), faces: [:])
 
     static func == (a: CanvasContent, b: CanvasContent) -> Bool {
         a.flowID == b.flowID && a.isEditing == b.isEditing && a.cards == b.cards && a.contexts == b.contexts && a.groups == b.groups && a.folded == b.folded
@@ -89,8 +115,20 @@ nonisolated struct CanvasContent: Equatable {
     /// - Parameter buttons: the buttons each card offers, by card id.
     /// - Parameter drop: the card a link being dragged is over.
     init(_ snapshot: RemoteFlowSnapshot, siblings: [RemoteFlowSummary], selection: CanvasModel.Selection, viewed: RunRecord?,
-         buttons: [String: [PressButton]] = [:], isEditing: Bool = false, drop: LinkDropTarget? = nil) {
-        let flow = snapshot.flow, run = snapshot.run
+         buttons: [String: [PressButton]] = [:], isEditing: Bool = false, drop: LinkDropTarget? = nil, faces faceInputs: FaceInputs = FaceInputs()) {
+        let run = snapshot.run
+        // Each agent shows its summary, or its terminal while it needs the person, has a browser, or was opened.
+        // Typing happens in the full-screen terminal here, which covers the canvas, so no card opens for it.
+        let own = snapshot.flow
+        var faces: [String: CardFace] = [:]
+        for card in own.cards where card.kind == .agent {
+            faces[card.id] = CardFace.of(state: run.sessions[card.id], awaitingAnswer: run.awaitingAnswer.contains(card.id),
+                                         isFocused: false, isPinnedOpen: faceInputs.pinned.contains(card.id),
+                                         isSlowToStart: faceInputs.slow.contains(card.id), hasBrowser: card.browser == true)
+        }
+        layout = ShownLayout(flow: own, faces: faces)
+        // Everything below is placed where the card is drawn.
+        let flow = layout.apply(to: own)
         // An earlier run is over: it has marks, counts and results, and nothing in it is live or waiting.
         let marks = viewed?.marks ?? run.marks
         let passes = viewed?.linkPasses ?? run.linkPasses
@@ -101,6 +139,9 @@ nonisolated struct CanvasContent: Equatable {
         // The Mac sends what each session has used in all. What one run used is known once the run is kept.
         let spent = isRunning ? nil : (viewed ?? snapshot.runs.last)?.usage
         let warnings = QueenBeeCore.warnings(for: flow, among: siblings.map { (id: $0.id, name: $0.name) })
+        // Where the run on show didn't go: the other side of each choice it made, and what only that side reaches.
+        let untaken = QueenBeeCore.untaken(in: flow, marks: marks)
+        let messages = viewed?.messages ?? snapshot.messages
 
         flowID = flow.id
         self.isEditing = isEditing
@@ -113,6 +154,7 @@ nonisolated struct CanvasContent: Equatable {
             context.linkedInputs = flow.links.contains { $0.to == card.id }
             context.linkedPorts = Set(flow.links(from: card.id).map(\.port))
             context.warning = warnings[card.id]
+            context.isUntaken = untaken.cards.contains(card.id)
             context.inputCount = Set(flow.links(into: card.id).map(\.from)).count
             context.result = results[card.id]
             if flow.isSubflow == true, context.result == nil {
@@ -144,6 +186,15 @@ nonisolated struct CanvasContent: Equatable {
                 context.isLive = state == .working || state == .needsYou || (isRunning && context.mark.arrivals > context.mark.passes)
                 if viewed == nil, run.awaitingAnswer.contains(card.id) { context.waiting = "awaiting answer" }
                 if let used = spent?[card.id], !used.isZero { context.cost = used.price }
+                let face = faces[card.id] ?? .summary
+                context.face = face
+                if let mine = own.card(card.id) { context.ownSize = CGSize(width: mine.width, height: mine.height) }
+                context.lastReply = latestReply(of: card.id, in: own, messages: messages)
+                let asked = run.awaitingAnswer.contains(card.id)
+                let waitsOnYou = state == .needsYou || asked || faceInputs.slow.contains(card.id) || card.browser == true
+                context.canFold = face == .terminal && !waitsOnYou
+                context.terminalReason = state == .needsYou ? "Waiting for your answer" : asked ? "Asked you a question"
+                    : faceInputs.slow.contains(card.id) && state == .starting ? "Slow to start: it may be asking something" : nil
             }
             context.buttons = buttons[card.id] ?? []
             contexts[card.id] = context
@@ -154,7 +205,7 @@ nonisolated struct CanvasContent: Equatable {
             let from = flow.card(link.from)?.name ?? "a card", to = flow.card(link.to)?.name ?? "a card"
             links.append((link.id, LinkLook(points: points, isSelected: selection == .link(link.id),
                                             isLive: live.contains(link.id), count: passes[link.id] ?? 0,
-                                            spoken: "Link from \(from) to \(to)")))
+                                            spoken: "Link from \(from) to \(to)", isUntaken: untaken.links.contains(link.id))))
         }
 
         // The Mac's `cardsNeedingYou`.

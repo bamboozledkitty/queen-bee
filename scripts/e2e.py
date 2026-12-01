@@ -3014,8 +3014,10 @@ def scenario_terminals():
     more = ["✓ still going"] + [str(n) for n in range(121, 151)] + ["> "]
     fresh = ["after the fresh start"] + [str(n) for n in range(1, 41)] + [""]
 
-    def play(steps, *args, also=lambda s: True):
-        return mobile.step(("-qbCanned", str(steps), *args),
+    def play(steps, *args, also=lambda s: True, opened=True):
+        # The agent is working, so its card shows its summary unless its terminal is opened on it, as its Terminal button does.
+        opening = ("-qbOpenTerminal", "Agent") if opened else ()
+        return mobile.step(("-qbCanned", str(steps), *opening, *args),
                            lambda s: s.get("cannedStep") == steps and agent in (s.get("terminals") or {})
                            and (steps < 2 or shown_card(s, "Agent").get("hasTerminal") is not None) and also(s), 30, f"step {steps} of the made-up stream")
 
@@ -3040,7 +3042,8 @@ def scenario_terminals():
         s = play(3, also=lambda s: shown_card(s, "Agent").get("terminalPlace"))
         t, card = terminal(s), shown_card(s, "Agent")
         cell, place, zoom = t.get("cell", {"width": 1, "height": 1}), card.get("terminalPlace") or {}, s.get("canvas", {}).get("zoom", 1)
-        fits = (int((480 - 12) / cell["width"]), int((300 - 28 - 8) / cell["height"]))
+        # The room under the title (28), the strip over the terminal (26) and the Error row at the foot (22).
+        fits = (int((480 - 12) / cell["width"]), int((300 - 28 - 26 - 22 - 8) / cell["height"]))
         check("the terminal has exactly the columns and rows it was sent", (t.get("cols"), t.get("rows")) == fits, f"{t.get('cols')}x{t.get('rows')}, sent {fits}")
         check("output that follows on, cut inside a colour and inside a character, comes out whole",
               screen(t) == rows(first + more, t) and t.get("chunks") == 6, f"{screen(t)[-4:]} after {t.get('chunks')} chunks")
@@ -3055,6 +3058,28 @@ def scenario_terminals():
               str(terminal(s, "orchestrator").get("cols")))
         check("shown no larger than life, it is drawn at the screen's own fineness", t.get("sharpness") == 1, str(t.get("sharpness")))
         mobile.shot("terminals-1-card")
+
+        # Folded to its summary, the card is drawn small, and its terminal is hidden at the same size and place.
+        s = play(3, opened=False, also=lambda s: shown_card(s, "Agent").get("face") == "summary")
+        card, t, zoom = shown_card(s, "Agent"), terminal(s), s.get("canvas", {}).get("zoom", 1)
+        check("a working agent's card shows its summary, drawn compact", card.get("face") == "summary" and card.get("terminalHidden") is True
+              and abs(card.get("width", 0) - 264) < 1 and abs(card.get("height", 0) - 168) < 1, str({k: card.get(k) for k in ("face", "width", "height")}))
+        check("its summary says it has no instructions yet, and offers its terminal",
+              (card.get("summary") or {}).get("instructions") == "No instructions yet" and (card.get("faceAt") or {}).get("opens") is True, str(card.get("summary")))
+        check("hidden, its terminal keeps the columns and rows it was sent", (t.get("cols"), t.get("rows")) == fits, f"{t.get('cols')}x{t.get('rows')}")
+        place = card.get("terminalPlace") or {}
+        check("and its place stays the card's own size", abs(place.get("width", 0) - (480 - 12) * zoom) < 1.5, f"{place} at zoom {zoom}")
+        done = shown_card(s, "Done")
+        check("the card after it closes up by the room the summary gave back", done and done.get("x", 0) < card.get("x", 0) + 480, f"{done.get('x')} after {card.get('x')}")
+        mobile.shot("terminals-1b-summary")
+
+        s = play(3, "-qbTapFace", "Agent", opened=False, also=lambda s: shown_card(s, "Agent").get("face") == "terminal")
+        card = shown_card(s, "Agent")
+        check("Terminal opens it on the card at its own size, with Summary to fold it back",
+              card.get("face") == "terminal" and card.get("terminalHidden") is False and abs(card.get("width", 0) - 480) < 1
+              and (card.get("summary") or {}).get("canFold") is True and (card.get("faceAt") or {}).get("opens") is False, str({k: card.get(k) for k in ("face", "width", "summary")}))
+        s = play(3, "-qbTapFace", "Agent", also=lambda s: shown_card(s, "Agent").get("face") == "summary")
+        check("and Summary folds it back", shown_card(s, "Agent").get("face") == "summary", str(shown_card(s, "Agent").get("face")))
 
         s = play(3, "-qbZoom", "0.6", also=lambda s: abs((s.get("canvas") or {}).get("zoom", 1) - 0.6) < 0.01)
         t, place, zoom = terminal(s), shown_card(s, "Agent").get("terminalPlace") or {}, s.get("canvas", {}).get("zoom", 1)
@@ -3197,6 +3222,30 @@ def scenario_panels():
     # A sheet takes a moment to go down and another to come up, so each of these waits for the screen to settle as
     # well as for its steps: what it then checks is what the screen shows, which it may never come to.
     try:
+        # Agent cards show their terminal while they need the person, and their summary otherwise.
+        s = play(1)
+        writer = shown_card(s, "Writer")
+        check("an agent waiting for an answer shows its terminal, and can't be folded away until it is answered",
+              writer.get("face") == "terminal" and writer.get("terminalHidden") is False
+              and (writer.get("summary") or {}).get("reason") == "Waiting for your answer" and (writer.get("summary") or {}).get("canFold") is False,
+              str({k: writer.get(k) for k in ("face", "summary")}))
+        s = play(2)
+        writer = shown_card(s, "Writer")
+        summary = writer.get("summary") or {}
+        check("answered, it goes back to its summary: its model, effort and permission mode, its instructions and what it passed on",
+              writer.get("face") == "summary" and summary.get("chips") == ["opus", "high", "acceptEdits"]
+              and summary.get("instructions", "").startswith("You write short notes") and summary.get("reply", "").startswith("“Welcome to the book club."),
+              str({k: writer.get(k) for k in ("face", "summary")}))
+        check("the way the If didn't go is faded, and nothing else yet", (s.get("canvas") or {}).get("untakenLinks") == ["l6"]
+              and not any(c.get("untaken") for c in s["canvas"]["cards"]), str(s.get("canvas", {}).get("untakenLinks")))
+        both("panels-0a-summary-and-faded-branch")
+        s = play(3)
+        dropped = shown_card(s, "Dropped")
+        check("approved, the rejected way and the card only it leads to are faded",
+              sorted(s["canvas"].get("untakenLinks", [])) == ["l6", "l8"] and dropped.get("untaken") is True and dropped.get("alpha", 1) < 1
+              and [c["name"] for c in s["canvas"]["cards"] if c.get("untaken")] == ["Dropped"], f"{s['canvas'].get('untakenLinks')} {dropped.get('alpha')}")
+        print(f"        first problem: {s['canvas'].get('firstProblem')}", flush=True)
+
         # The panel, and the details that come up over it.
         s = play(3)
         p = panel(s)
@@ -3585,12 +3634,15 @@ def scenario_editing():
     def did(state):
         return [(d["step"], d["refusal"]) for d in controls(state).get("done", [])]
 
-    def play(steps="", *args, stage=3, also=lambda s: True, timeout=40):
+    def play(steps="", *args, stage=3, also=lambda s: True, timeout=40, summary=False):
         """Plays the made-up run to a stage, does the steps, and waits for every one that is waited for."""
         # A step that only waits, or stands in for the Mac, leaves no note that it was done.
         silent = ("pause", "away", "control:on", "control:off")
         waited = len([step for step in steps.split(";") if step and not step.startswith("~") and step not in silent])
-        mobile.launch("-qbCannedRun", str(stage), *args, *(("-qbDo", steps) if steps else ()))
+        # Writer's terminal is open, so every card is drawn where it sits in the flow and the numbers below are the
+        # flow's. `summary=True` leaves Writer on its summary, drawn compact, with the cards to its right moved along.
+        opening = () if summary else ("-qbOpenTerminal", "Writer")
+        mobile.launch("-qbCannedRun", str(stage), *opening, *args, *(("-qbDo", steps) if steps else ()))
         return mobile.wait(lambda s: s.get("cannedStage") == stage and len(controls(s).get("done", [])) >= waited and also(s),
                            timeout, f"the app to do {steps or 'nothing'}")
 
@@ -3621,6 +3673,14 @@ def scenario_editing():
 
     style = (460, 400, 240, 120)
     try:
+        # With Writer on its summary the cards to its right are drawn moved along. One dragged there moves in the flow by as much
+        # as the finger moved, and is drawn moved along by as much as before.
+        was = shown_card(play("", *on, summary=True), "Sent")
+        moved = lambda s: abs(shown_card(s, "Sent").get("x", 0) - (was.get("x", 0) + 5)) < 1e-6 and abs(shown_card(s, "Sent").get("y", 0) - (was.get("y", 0) + 7)) < 1e-6
+        s = play("edit:on;snap:off;move:Sent:5,7", *on, summary=True, also=moved)
+        check("beside an agent on its summary, a card drawn moved along is dragged from where it is drawn, and moves by as much as the finger",
+              was.get("x", 1800) < 1800 and moved(s) and shown_card(s, "Writer").get("face") == "summary", f"{was} then {shown_card(s, 'Sent')}")
+
         # Off, which is how it always starts.
         s = play("down:title/Both ready;down:grip/Both ready;down:port/Both ready;hold:Both ready;tap:Both ready", *on, "-qbZoomCard", "Both ready", "-qbZoom", "0.8")
         e = edit(s)
@@ -4230,7 +4290,8 @@ def scenario_parity():
     def play(steps="", *args, stage=3, also=lambda s: True, timeout=45):
         silent = ("pause", "away", "control:on", "control:off")
         waited = len([step for step in steps.split(";") if step and not step.startswith("~") and step not in silent])
-        mobile.launch("-qbCannedRun", str(stage), *parity, *args, *(("-qbDo", steps) if steps else ()))
+        # Writer's terminal is open, so every card is drawn where it sits in the flow and the numbers below are the flow's.
+        mobile.launch("-qbCannedRun", str(stage), *parity, "-qbOpenTerminal", "Writer", *args, *(("-qbDo", steps) if steps else ()))
         return mobile.wait(lambda s: s.get("cannedStage") == stage and len(controls(s).get("done", [])) >= waited and also(s),
                            timeout, f"the app to do {steps or 'nothing'}")
 

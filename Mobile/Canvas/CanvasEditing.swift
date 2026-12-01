@@ -106,7 +106,9 @@ extension CanvasView {
             let frame = CanvasGeometry.frame(of: card)
             return TouchEdit.CardTargets(
                 id: card.id, frame: frame, titleHeight: CanvasGeometry.titleHeight,
-                grip: CGRect(x: frame.maxX - side, y: frame.maxY - side, width: side, height: side),
+                // An agent on its summary is drawn compact, and isn't resized.
+                grip: content.contexts[card.id]?.face == .summary && card.kind == .agent ? .null
+                    : CGRect(x: frame.maxX - side, y: frame.maxY - side, width: side, height: side),
                 outputs: ports(of: card).map { .init(port: $0, point: CanvasGeometry.outputPoint(of: card, port: $0)) })
         }
     }
@@ -224,12 +226,13 @@ extension CanvasView {
             edit.carry([id: CGRect(origin: start.origin, size: size)], drag: .resize(cardID: id), in: flow.id)
             client.dragMoved()
         case .link(let cardID, let port):
-            showPendingLink(from: cardID, port: port, to: point, in: flow)
+            // Where the cards are drawn, which for one beside a compact agent isn't quite where it sits in the flow.
+            showPendingLink(from: cardID, port: port, to: point, in: content.layout.apply(to: flow))
         case .box(let base):
             let box = CGRect(x: min(start.x, point.x), y: min(start.y, point.y), width: abs(travel.x), height: abs(travel.y))
             edit.marquee = box
             // Cards folded away in a group can't be seen, so a box drawn over where they were doesn't take them.
-            let inside = flow.cards.filter { !content.folded.contains($0.id) && CanvasGeometry.frame(of: $0).intersects(box) }.map(\.id)
+            let inside = content.cards.filter { !content.folded.contains($0.id) && CanvasGeometry.frame(of: $0).intersects(box) }.map(\.id)
             model.select(.of(base.union(inside)))
         }
     }
