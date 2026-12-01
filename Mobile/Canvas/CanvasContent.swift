@@ -33,6 +33,8 @@ nonisolated struct CardContext: Equatable {
     var ownSize: CGSize = .zero
     /// What the agent last passed on in the run on show, for its summary.
     var lastReply: String?
+    /// The agent's session is still going by settings that have changed since it started, as the Mac says beside it.
+    var needsRestart = false
     /// The terminal is open only because the person opened it, so Summary folds it back. While the agent waits on
     /// them, or has a browser to watch, it stays open.
     var canFold = false
@@ -190,6 +192,7 @@ nonisolated struct CanvasContent: Equatable {
                 context.face = face
                 if let mine = own.card(card.id) { context.ownSize = CGSize(width: mine.width, height: mine.height) }
                 context.lastReply = latestReply(of: card.id, in: own, messages: messages)
+                context.needsRestart = state != .notStarted && state != .exited && !(run.awaitingRestart[card.id] ?? []).isEmpty
                 let asked = run.awaitingAnswer.contains(card.id)
                 let waitsOnYou = state == .needsYou || asked || faceInputs.slow.contains(card.id) || card.browser == true
                 context.canFold = face == .terminal && !waitsOnYou

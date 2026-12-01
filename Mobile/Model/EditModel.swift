@@ -162,7 +162,9 @@ final class EditModel {
     /// A drag that is under way.
     enum Gesture: Equatable {
         /// Cards being moved: where each was when the drag began, and the one that settles against the others.
-        case move(frames: [String: CGRect], lead: String)
+        /// `shifts` is how far each card was drawn from where the flow has it when the drag began, kept for the whole
+        /// drag so the cards follow the finger even when the drawing moves them along differently on the way.
+        case move(frames: [String: CGRect], lead: String, shifts: [String: Double])
         case resize(cardID: String, start: CGRect)
         /// A link being dragged out of one of a card's outputs.
         case link(card: String, port: String)

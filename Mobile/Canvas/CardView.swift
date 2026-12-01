@@ -787,6 +787,8 @@ final class AgentCardView: CardView {
     private let stateBadge = BadgeLabel()
     /// What the session cost in the run on show.
     private let costBadge = BadgeLabel()
+    /// Its settings have changed since its session started, and take effect when it restarts, as on the Mac.
+    private let restartBadge = BadgeLabel()
     /// Where the terminal goes, in the terminal's own background colour.
     let terminalHolder = UIView()
     /// Stands where the Mac has its Start button, while no session is running.
@@ -850,6 +852,7 @@ final class AgentCardView: CardView {
         super.init(card: card)
         titleBar.addSubview(stateBadge)
         titleBar.addSubview(costBadge)
+        titleBar.addSubview(restartBadge)
         terminalHolder.backgroundColor = Theme.terminal
         terminalHolder.clipsToBounds = true
         content.addSubview(terminalHolder)
@@ -924,7 +927,7 @@ final class AgentCardView: CardView {
         if hadPage != page { refreshSpoken() }
     }
 
-    override var titleAccessories: [BadgeLabel] { [stateBadge, costBadge] }
+    override var titleAccessories: [BadgeLabel] { [stateBadge, restartBadge, costBadge] }
     override var isResizable: Bool { face == .terminal }
     override var titleTrailing: CGFloat { expandIcon.isHidden ? 8 : 8 + Self.expandSize + 6 }
 
@@ -991,6 +994,7 @@ final class AgentCardView: CardView {
         stateText = asked ?? (isWaiting ? "waiting" : state.label.lowercased())
         stateBadge.set(stateText, tone: asked == nil ? tone : .live)
         costBadge.set(context.cost ?? "", tone: .plain)
+        restartBadge.set(context.needsRestart ? "restart to apply" : "", tone: .live)
         // With a button to start it from here, there is nothing to send the person to the Mac for.
         hintLabel.isHidden = (state != .notStarted && state != .exited) || !context.buttons.isEmpty
         hintLabel.text = state == .exited ? "Restart it on your Mac" : "Start it on your Mac"
@@ -1005,7 +1009,8 @@ final class AgentCardView: CardView {
         instructionsLabel.textColor = instructions.isEmpty ? Palette.textFaint.platform : Theme.inkSecondary
         let reply = context.lastReply?.trimmingCharacters(in: .whitespacesAndNewlines).replacingOccurrences(of: "\n", with: " ")
         // Not started, and not to be started from here: the summary says where, as the terminal's place does.
-        replyLabel.text = reply.map { "“\($0)”" } ?? (hintLabel.isHidden ? "" : hintLabel.text ?? "")
+        // The hint comes first: a reply from an earlier run doesn't tell the person the agent has to be started again.
+        replyLabel.text = !hintLabel.isHidden ? hintLabel.text ?? "" : reply.map { "“\($0)”" } ?? ""
         reasonLabel.text = context.terminalReason ?? ""
         summaryButton.isHidden = !context.canFold
         let wantsBrowser = new.browser == true

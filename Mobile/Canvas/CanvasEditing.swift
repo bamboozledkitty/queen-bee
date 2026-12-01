@@ -172,13 +172,13 @@ extension CanvasView {
             // Dragging one of several selected cards moves them all. Dragging any other card moves it alone.
             // It doesn't select, so a card's details don't open under the finger on the way.
             let picked = model.selection.cardIDs
-            edit.begin(.move(frames: frames(picked.contains(id) ? picked : [id]), lead: id), at: point)
+            edit.begin(.move(frames: frames(picked.contains(id) ? picked : [id]), lead: id, shifts: content.layout.shifts), at: point)
         case .moveGroup(let id):
             guard let group = (flow.groups ?? []).first(where: { $0.id == id }) else { return false }
             let all = frames(Set(group.cardIDs))
             // The group settles by where its top-left card lands.
             guard let lead = all.min(by: { ($0.value.minX, $0.value.minY) < ($1.value.minX, $1.value.minY) })?.key else { return false }
-            edit.begin(.move(frames: all, lead: lead), at: point)
+            edit.begin(.move(frames: all, lead: lead, shifts: content.layout.shifts), at: point)
         case .resize(let id):
             guard let card = flow.card(id) else { return false }
             edit.begin(.resize(cardID: id, start: CanvasGeometry.frame(of: card)), at: point)
@@ -202,12 +202,12 @@ extension CanvasView {
         guard let gesture = edit.gesture, let flow = client.mirror.snapshot?.flow else { return }
         let start = edit.grabbedAt, travel = CGPoint(x: point.x - start.x, y: point.y - start.y)
         switch gesture {
-        case .move(let frames, let lead):
+        case .move(let frames, let lead, let shifts):
             guard let leading = frames[lead] else { return }
             // Settled against the cards on show that aren't being dragged, where they are drawn: beside an agent on its
             // summary that is moved along from where the flow has them. The cards dragged are snapped where they are
-            // drawn too, and the drawing's move taken off again for the flow.
-            let shifts = content.layout.shifts
+            // drawn too, and the drawing's move taken off again for the flow. The moves are the ones from when the drag
+            // began, as `frames` is, so the two agree however the cards are drawn while the finger is down.
             let others = content.cards.filter { frames[$0.id] == nil && !content.folded.contains($0.id) }.map(CanvasGeometry.frame(of:))
             var now = frames
             if edit.snaps {
