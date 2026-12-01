@@ -250,6 +250,7 @@ final class CanvasView: UIView, UIScrollViewDelegate, UIGestureRecognizerDelegat
                 view.onEdit = { [weak self] action in self?.perform(action) }
                 (view as? AgentCardView)?.onExpand = { [weak self] in self?.model.expandTerminal?(id) }
                 (view as? AgentCardView)?.onExpandBrowser = { [weak self] in self?.model.expandBrowser?(id) }
+                (view as? AgentCardView)?.onFace = { [weak self] open in self?.model.setTerminalOpen(open, forCard: id) }
                 view.zoom = zoom
                 document.insertSubview(view, belowSubview: overlayView)
                 cardViews[card.id] = view

@@ -3071,6 +3071,11 @@ def scenario_terminals():
         check("and its place stays the card's own size", abs(place.get("width", 0) - (480 - 12) * zoom) < 1.5, f"{place} at zoom {zoom}")
         done = shown_card(s, "Done")
         check("the card after it closes up by the room the summary gave back", done and done.get("x", 0) < card.get("x", 0) + 480, f"{done.get('x')} after {card.get('x')}")
+        start = shown_card(s, "Start")
+        check("the Start card with nothing to send is outlined for its problem, which is named over the canvas",
+              start.get("problem") == "Write the command" and s["canvas"].get("firstProblem") == {"card": "Start", "text": "Write the command", "count": 1},
+              f"{start.get('problem')} {s['canvas'].get('firstProblem')}")
+        check("VoiceOver can open the terminal on the card", "Show its terminal on the card" in card.get("actions", []), str(card.get("actions")))
         mobile.shot("terminals-1b-summary")
 
         s = play(3, "-qbTapFace", "Agent", opened=False, also=lambda s: shown_card(s, "Agent").get("face") == "terminal")

@@ -328,6 +328,7 @@ class CardView: UIView {
             parts.append(runCount == 1 ? "The run passed through once" : "The run passed through \(runCount) times")
         }
         if let warning = context.warning { parts.append(warning) }
+        if context.isUntaken { parts.append("The run didn't come this way") }
         accessibilityValue = parts.joined(separator: ". ")
         accessibilityTraits = context.isSelected ? [.button, .selected] : .button
     }
@@ -842,6 +843,8 @@ final class AgentCardView: CardView {
     var onExpand: (() -> Void)?
     /// Opens the card's browser full screen, for VoiceOver, which can't reach the mark at the end of its bar.
     var onExpandBrowser: (() -> Void)?
+    /// Opens the terminal on the card, or folds it back to the summary, for VoiceOver, which can't reach Terminal or Summary.
+    var onFace: ((_ open: Bool) -> Void)?
 
     override init(card: Card) {
         super.init(card: card)
@@ -953,7 +956,18 @@ final class AgentCardView: CardView {
     }
 
     override var extraActions: [UIAccessibilityCustomAction] {
-        (terminal == nil ? [] : [UIAccessibilityCustomAction(name: "Open the terminal full screen") { [weak self] _ in
+        let face: [UIAccessibilityCustomAction] = switch context.face {
+        case .summary: [UIAccessibilityCustomAction(name: "Show its terminal on the card") { [weak self] _ in
+            self?.onFace?(true)
+            return self?.onFace != nil
+        }]
+        case .terminal where context.canFold: [UIAccessibilityCustomAction(name: "Back to the summary") { [weak self] _ in
+            self?.onFace?(false)
+            return self?.onFace != nil
+        }]
+        case .terminal: []
+        }
+        return face + (terminal == nil ? [] : [UIAccessibilityCustomAction(name: "Open the terminal full screen") { [weak self] _ in
             self?.onExpand?()
             return self?.onExpand != nil
         }]) + (browserHalf == nil ? [] : [UIAccessibilityCustomAction(name: "Open the browser full screen") { [weak self] _ in

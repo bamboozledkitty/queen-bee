@@ -204,13 +204,18 @@ extension CanvasView {
         switch gesture {
         case .move(let frames, let lead):
             guard let leading = frames[lead] else { return }
-            // Settled against the cards on show that aren't being dragged, where the Mac has them now.
-            let others = flow.cards.filter { frames[$0.id] == nil && !content.folded.contains($0.id) }.map(CanvasGeometry.frame(of:))
+            // Settled against the cards on show that aren't being dragged, where they are drawn: beside an agent on its
+            // summary that is moved along from where the flow has them. The cards dragged are snapped where they are
+            // drawn too, and the drawing's move taken off again for the flow.
+            let shifts = content.layout.shifts
+            let others = content.cards.filter { frames[$0.id] == nil && !content.folded.contains($0.id) }.map(CanvasGeometry.frame(of:))
             var now = frames
             if edit.snaps {
-                let moved = TouchEdit.moved(frames.mapValues(\.origin), lead: leading, by: travel, others: others,
+                let drawnOrigins = Dictionary(uniqueKeysWithValues: frames.map { ($0.key, CGPoint(x: $0.value.minX + (shifts[$0.key] ?? 0), y: $0.value.minY)) })
+                let drawnLead = leading.offsetBy(dx: shifts[lead] ?? 0, dy: 0)
+                let moved = TouchEdit.moved(drawnOrigins, lead: drawnLead, by: travel, others: others,
                                             grid: CanvasGeometry.gridStep, zoom: scrollView.zoomScale)
-                for (id, place) in moved.places { now[id]?.origin = place }
+                for (id, place) in moved.places { now[id]?.origin = CGPoint(x: place.x - (shifts[id] ?? 0), y: place.y) }
                 edit.carry(now, drag: .move, in: flow.id, guides: moved.guides)
             } else {
                 // Snapping off, as with Option held on the Mac: the cards go exactly where the finger takes them.
