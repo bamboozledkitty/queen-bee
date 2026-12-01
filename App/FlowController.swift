@@ -1478,7 +1478,8 @@ final class FlowController: ToolHost {
         let session = shownSessionIfAny(forCard: id)
         return CardFace.of(state: session?.state, awaitingAnswer: awaitingAnswer.contains(id),
                            isFocused: focusedCardID == id, isPinnedOpen: pinnedTerminals.contains(id),
-                           isSlowToStart: session?.isSlowToStart ?? false)
+                           isSlowToStart: session?.isSlowToStart ?? false,
+                           hasBrowser: displayedFlow.card(id)?.browser == true)
     }
 
     /// An agent whose terminal is asking the person something: a permission, a question, or whether to trust the folder.

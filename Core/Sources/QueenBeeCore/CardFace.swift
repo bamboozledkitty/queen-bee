@@ -15,9 +15,11 @@ public enum CardFace: Equatable, Sendable {
     ///   - isPinnedOpen: the person opened its terminal from the card.
     ///   - isSlowToStart: its session hasn't said it's ready for a while, which is often Claude Code asking whether
     ///     to trust the folder before any hook can say so.
+    ///   - hasBrowser: the card has a web browser beside its terminal. A browser is there to be watched, so such a
+    ///     card always shows its terminal and its page.
     public static func of(state: SessionState?, awaitingAnswer: Bool, isFocused: Bool, isPinnedOpen: Bool,
-                          isSlowToStart: Bool = false) -> CardFace {
-        if state == .needsYou || awaitingAnswer || isFocused || isPinnedOpen || isSlowToStart { return .terminal }
+                          isSlowToStart: Bool = false, hasBrowser: Bool = false) -> CardFace {
+        if state == .needsYou || awaitingAnswer || isFocused || isPinnedOpen || isSlowToStart || hasBrowser { return .terminal }
         return .summary
     }
 }

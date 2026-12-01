@@ -306,7 +306,8 @@ final class AgentCardView: CardView {
             onTerminal: { [weak self] in self?.canvas?.controller?.setTerminalOpen(true, forCard: id) },
             onRestart: { [weak self] in self?.canvas?.controller?.startSession(forCard: id) },
             onStart: { [weak self] in self?.startSession() })
-        let waitsOnYou = state == .needsYou || asked != nil || context.isSlowToStart
+        // While the agent waits on the person, or the card has a browser to watch, the terminal stays open.
+        let waitsOnYou = state == .needsYou || asked != nil || context.isSlowToStart || new.browser == true
         let reason: String? = state == .needsYou ? "Waiting for your answer"
             : asked != nil ? "Asked you a question" : nil
         terminalStrip.rootView = TerminalStrip(reason: reason, canFold: !waitsOnYou) { [weak self] in

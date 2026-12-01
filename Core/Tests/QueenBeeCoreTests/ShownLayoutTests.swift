@@ -10,6 +10,7 @@ import Testing
         #expect(CardFace.of(state: .working, awaitingAnswer: false, isFocused: true, isPinnedOpen: false) == .terminal)
         #expect(CardFace.of(state: nil, awaitingAnswer: false, isFocused: false, isPinnedOpen: true) == .terminal)
         #expect(CardFace.of(state: .starting, awaitingAnswer: false, isFocused: false, isPinnedOpen: false, isSlowToStart: true) == .terminal)
+        #expect(CardFace.of(state: .idle, awaitingAnswer: false, isFocused: false, isPinnedOpen: false, hasBrowser: true) == .terminal)
     }
 
     @Test func anythingElseShowsTheSummary() {
