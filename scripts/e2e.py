@@ -187,8 +187,11 @@ class App:
             # Claude Code asks whether to trust a folder it hasn't seen, which a new scratch project is. Each agent's
             # card shows the question, and it is answered as a person would: down to "Yes, I trust this folder",
             # then Return, since the question starts on "No, exit".
-            for name in agents:
-                if name in answered or state["sessions"].get(name, {}).get("state") != "starting":
+            # The orchestrator is asked the same in its own terminal.
+            starting = {name: state["sessions"].get(name, {}).get("state") for name in agents}
+            starting["orchestrator"] = state.get("orchestrator", {}).get("state")
+            for name, now in starting.items():
+                if name in answered or now != "starting":
                     continue
                 screen = " ".join(self.op(fid, "terminal", card=name).get("screen", [])).lower()
                 if "trust this folder" in screen:
