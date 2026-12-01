@@ -786,6 +786,7 @@ final class FlowController: ToolHost {
     /// The flow came on screen: start its sessions, once `claude` has been found.
     func open() {
         guard !isOpen else { return }
+        history.prune(before: Date.now.addingTimeInterval(-FlowHistory.keepFor))
         isOpen = true
         isClosed = false
         // Opened by somebody: every agent in it starts, whoever added the card.
@@ -858,8 +859,14 @@ final class FlowController: ToolHost {
     /// the Edit menu calls it. Changes with the same `key` made close together undo as one.
     @discardableResult
     private func perform(_ name: String, key: String? = nil, undoable: Bool = true, _ body: (inout Flow) throws -> Void) -> Bool {
+        // An old version on show can be looked at, not changed: Back to now or Restore first.
+        if previewVersion != nil {
+            banner = "You're looking at an earlier version. Go back to now, or restore it, to make changes."
+            return false
+        }
         // A change of the person's own takes over from what the orchestrator did: its marks go.
         if !isUndoingOrchestrator { orchestratorBefore = nil }
+        lastAuthor = .person
         var copy = flow
         do {
             try body(&copy)
@@ -1100,6 +1107,8 @@ final class FlowController: ToolHost {
     }
 
     func select(_ new: Selection) {
+        // An earlier version on show is only looked at.
+        if previewVersion != nil, new != .none { return }
         if new != .none { showsFlowSettings = false }
         if selection != new { selection = new }
     }
@@ -1128,6 +1137,7 @@ final class FlowController: ToolHost {
 
     /// Puts each card at its origin plus `offset`. Part of a drag, so it is undone with the drag.
     func moveCards(from origins: [String: CGPoint], by offset: CGSize) {
+        guard previewVersion == nil else { return }
         // The whole group stops at the canvas's edge together, so it keeps its shape.
         guard let left = origins.values.map(\.x).min(), let top = origins.values.map(\.y).min() else { return }
         let dx = max(offset.width, CardView.farLeft - left), dy = max(offset.height, CardView.farLeft - top)
@@ -1368,6 +1378,50 @@ final class FlowController: ToolHost {
         } catch {
             banner = "Couldn't save the flow: \(error.localizedDescription)"
         }
+        // Each save is kept as a version, joined with the last one when it is the same author's and close behind.
+        // A history that can't be written doesn't stop the flow being saved.
+        try? history.record(flow, by: lastAuthor, at: .now)
+    }
+
+    // MARK: History
+
+    /// Who made the changes not yet in the history: the person unless the orchestrator or a device made the last one.
+    @ObservationIgnored private var lastAuthor: Author = .person
+
+    /// This flow's saved versions, kept in the app's support folder, not the project, so they never get committed.
+    private var history: FlowHistory {
+        FlowHistory(folder: services.supportDirectory.appendingPathComponent("versions", isDirectory: true)
+            .appendingPathComponent(Data(allowScope.utf8).sha256Hex, isDirectory: true))
+    }
+
+    /// The versions, newest first, as last read for the History list.
+    private(set) var versions: [FlowVersion] = []
+
+    /// An earlier version on show on the canvas, read-only, or nil for the flow as it is.
+    private(set) var previewVersion: FlowVersion?
+
+    /// What the canvas draws: an earlier version while one is on show, otherwise the flow.
+    var displayedFlow: Flow { previewVersion?.flow ?? flow }
+
+    func loadVersions() {
+        versions = history.versions()
+    }
+
+    /// Shows an earlier version on the canvas instead of the flow, until Back to now or Restore.
+    func preview(_ version: FlowVersion) {
+        select(.none)
+        previewVersion = version
+    }
+
+    func endPreview() { previewVersion = nil }
+
+    /// Makes an earlier version the flow again. It can be undone, and the version left behind stays in the history.
+    func restore(_ version: FlowVersion) {
+        saveNow()
+        previewVersion = nil
+        _ = perform("Restore Version") { flow in flow = Self.keepingSessions(version.flow, from: flow) }
+        saveNow()
+        loadVersions()
     }
 
     // MARK: Browsers
@@ -1500,6 +1554,7 @@ final class FlowController: ToolHost {
     /// Where each card is drawn: agents on their summary compact, the card whose settings are open as big as they
     /// are, and the cards beside them closed up or moved along to suit.
     var shownLayout: ShownLayout {
+        let flow = displayedFlow
         var faces: [String: CardFace] = [:]
         for card in flow.cards where card.kind == .agent { faces[card.id] = face(ofCard: card.id) }
         let scale = max(zoom, 0.01)
@@ -3285,6 +3340,7 @@ final class FlowController: ToolHost {
         let old = flow
         // The orchestrator's changes are marked on the canvas until the person makes one of their own.
         if device == nil, orchestratorBefore == nil { orchestratorBefore = old }
+        lastAuthor = device.map { .device($0) } ?? .orchestrator
         if device != nil { holdBackAgents(in: copy, newSince: old) }
         flow = copy
         withdrawConsents(changedFrom: old, by: device)

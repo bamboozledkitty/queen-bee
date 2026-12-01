@@ -448,6 +448,15 @@ enum TestHarness {
             controller.moveCards(from: origins, by: CGSize(width: payload["dx"]?.doubleValue ?? 0, height: payload["dy"]?.doubleValue ?? 0))
             controller.endGesture("Move")
             return ["moved": .number(Double(origins.count))]
+        case "history":
+            // The flow's saved versions, newest first; "preview" puts one on the canvas, "back" ends that.
+            controller.loadVersions()
+            if let index = payload["preview"]?.doubleValue.map(Int.init), controller.versions.indices.contains(index) {
+                controller.preview(controller.versions[index])
+            }
+            if payload["back"]?.boolValue == true { controller.endPreview() }
+            return ["versions": .array(controller.versions.map { ["author": .string($0.author.label), "summary": .string($0.summary)] }),
+                    "previewing": .bool(controller.previewVersion != nil)]
         case "tool":
             // Calls one of the orchestrator's tools, as its session would.
             guard let name = payload["name"]?.stringValue else { return ["error": "tool needs name"] }

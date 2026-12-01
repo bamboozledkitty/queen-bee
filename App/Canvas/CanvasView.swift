@@ -302,7 +302,7 @@ final class CanvasView: NSView, NSGestureRecognizerDelegate {
         // Cards are drawn where the layout puts them: agents on their summary compact, and cards level with one that
         // grew moved along. Everything placed on the canvas reads this copy; edits go to the flow itself.
         let layout = controller.shownLayout
-        let flow = layout.apply(to: controller.flow)
+        let flow = layout.apply(to: controller.displayedFlow)
         shownLayout = layout
         shownFlow = flow
         // Wiring warnings, plus the ones about Flow cards, which need the whole project and so are worked out once.
@@ -381,7 +381,7 @@ final class CanvasView: NSView, NSGestureRecognizerDelegate {
                 context.face = controller.face(ofCard: card.id)
                 context.isTerminalPinned = controller.pinnedTerminals.contains(card.id)
                 context.lastReply = session.lastReply
-                if let own = controller.flow.card(card.id) { context.ownSize = CGSize(width: own.width, height: own.height) }
+                if let own = controller.displayedFlow.card(card.id) { context.ownSize = CGSize(width: own.width, height: own.height) }
                 agentView.attach(terminal: session.view)
                 agentView.attach(browser: controller.browserTab(forCard: card.id))
             }

@@ -13,6 +13,7 @@ struct FlowHeader: View {
     @FocusState private var isFocused: Bool
     @State private var deleting: FlowController?
     private var services: AppServices { AppServices.shared }
+    @State private var showsHistory = false
 
     var body: some View {
         HStack(spacing: DS.Space.s) {
@@ -32,6 +33,11 @@ struct FlowHeader: View {
                 .buttonStyle(.dsIcon)
                 .accessibilityLabel(services.isPinned(controller) ? "Unpin" : "Pin")
                 .help("Pin this flow to the top of the sidebar")
+                Button { showsHistory.toggle() } label: { Image(systemName: "clock.arrow.circlepath") }
+                    .buttonStyle(.dsIcon)
+                    .accessibilityLabel("History")
+                    .help("Earlier versions of this flow: look at one, or restore it")
+                    .popover(isPresented: $showsHistory, arrowEdge: .bottom) { HistoryList(controller: controller) }
                 Menu {
                     Button("Rename…") { startRenaming(controller) }
                     Button("Flow Settings…") {
@@ -155,7 +161,7 @@ struct FlowHeader: View {
             .help("Go to the card that is waiting on you")
         } else if controller.isRunning {
             StatusPill((controller.isRehearsing ? "Rehearsing" : "Running") + RunsList.handOffs(controller.handOffs), tone: .live)
-        } else if let problem = controller.firstProblem, let card = controller.flow.card(problem.cardID) {
+        } else if controller.previewVersion == nil, let problem = controller.firstProblem, let card = controller.flow.card(problem.cardID) {
             // The flow reads top to bottom, left to right, and so do its problems: the first one is named, and Show
             // goes to it. Fixing it moves this on to the next.
             Button {
