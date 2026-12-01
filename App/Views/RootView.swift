@@ -119,6 +119,9 @@ struct WorkspaceView: View {
                         .environment(\.orchestratorIsShowing, showsPanel && tab == .orchestrator)
                         .padding(Self.gap)
                         .id(controller.objectID)
+                        // The selection's settings, on the canvas over it.
+                        CardPanelLayer(controller: controller)
+                            .id(controller.objectID)
                         FlowSettingsButton(controller: controller)
                             .padding(Self.gap)
                             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
@@ -194,14 +197,6 @@ struct CanvasControls: View {
             .allowsHitTesting(false)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .overlay(alignment: .topLeading) { PaletteView(controller: controller) }
-            .overlay(alignment: .topTrailing) {
-                if controller.selection != .none {
-                    // Under the settings button, which has this corner.
-                    InspectorView(controller: controller)
-                        .padding(.top, DS.Size.bar + DS.Space.s)
-                        .transition(.opacity.combined(with: .scale(scale: 0.97, anchor: .topTrailing)))
-                }
-            }
             .overlay(alignment: .top) {
                 VStack(spacing: DS.Space.s) {
                     if let message = services.problem ?? controller.banner {

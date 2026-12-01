@@ -39,6 +39,8 @@ enum Theme {
     /// The canvas, its cards and links, and the terminals in them, in the redesign's colours. AppKit views draw
     /// with these; SwiftUI views take `Palette` directly.
     enum Canvas {
+        /// Cards and links that step back: the rest of the flow while a card's settings are open.
+        static let dimmedAlpha = DS.Emphasis.dimmed
         static let paper = Palette.panel.platform
         static let dot = Palette.canvasDot.platform
         static let card = Palette.raised.platform

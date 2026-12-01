@@ -180,7 +180,17 @@ final class FlowController: ToolHost {
     /// Every flow's history is written through this, so an older save never lands on top of a newer one.
     private static let historyWriter = LatestWins()
     /// Messages waiting at Approval and Script cards in the run that is going.
-    private(set) var holds: [PendingHold] = []
+    private(set) var holds: [PendingHold] = [] {
+        didSet {
+            // A card that starts waiting on the person opens its settings on the canvas, where Approve, Allow and
+            // Send now are, unless the person is already busy with something else there.
+            let old = Set(oldValue.map(\.cardID))
+            if let new = holds.first(where: { !old.contains($0.cardID) && $0.kind != .flow }),
+               selection == .none, focusedCardID == nil {
+                selection = .card(new.cardID)
+            }
+        }
+    }
     /// The work behind each hold that runs by itself: a script's command, or a Flow card's inner run.
     @ObservationIgnored private var holdTasks: [String: Task<Void, Never>] = [:]
     /// When each hold with a time limit began waiting, and the limit its clock was set for.
@@ -1388,11 +1398,37 @@ final class FlowController: ToolHost {
         }
     }
 
-    /// Where each card is drawn: agents on their summary compact, and cards level with one that grew moved along.
+    /// How tall the settings open on a card are, on screen, so the canvas can make room for them.
+    var cardPanelHeight: CGFloat = 0
+
+    /// The card whose settings are open on the canvas: the one card selected.
+    var openCardID: String? {
+        if case .card(let id) = selection { return id }
+        return nil
+    }
+
+    /// Where each card is drawn: agents on their summary compact, the card whose settings are open as big as they
+    /// are, and the cards beside them closed up or moved along to suit.
     var shownLayout: ShownLayout {
         var faces: [String: CardFace] = [:]
         for card in flow.cards where card.kind == .agent { faces[card.id] = face(ofCard: card.id) }
-        return ShownLayout(flow: flow, faces: faces)
+        let scale = max(zoom, 0.01)
+        let panel = cardPanelHeight > 0
+            ? CGSize(width: InspectorView.width / scale, height: cardPanelHeight / scale) : nil
+        return ShownLayout(flow: flow, faces: faces, open: openCardID, panelSize: panel)
+    }
+
+    /// Puts a new card of `kind` on a link, between the two cards it joins.
+    func insertCard(_ kind: CardKind, onLink id: String) {
+        var made: String?
+        let done = perform("Add \(kind.label)") { flow in
+            let card = Card.make(kind: kind, name: kind.label, x: 0, y: 0)
+            guard flow.insertCard(card, onLink: id) else {
+                throw FlowError.invalid("A \(kind.label) card can't go on a link: it has to take a message in and pass one on.")
+            }
+            made = flow.cards.last?.id
+        }
+        if done, let made { select(.card(made)) }
     }
 
     /// The same, without making a session for a card that has none yet: for views and reports, which only look.

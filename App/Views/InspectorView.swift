@@ -2,9 +2,54 @@ import QueenBeeCore
 import SwiftUI
 import QueenBeeDesign
 
-/// Settings for the selected card or link, floating over the canvas's corner. Every kind of
-/// card gets the same three parts: a header that names it, rows for what it is set to, and a
-/// footer with what you can do to it.
+/// Puts the settings of what is selected on the canvas itself: over the card, which grows to hold them while the
+/// cards beside it move along, under a link's middle, or beside several cards. It follows the canvas as it pans
+/// and zooms, and its empty space lets clicks through.
+struct CardPanelLayer: View {
+    let controller: FlowController
+
+    var body: some View {
+        GeometryReader { space in
+            if let spot = anchor {
+                InspectorView(controller: controller)
+                    .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { controller.cardPanelHeight = $0 }
+                    .offset(x: min(max(DS.Space.s, spot.x), max(DS.Space.s, space.size.width - InspectorView.width - DS.Space.s)),
+                            y: min(max(DS.Space.s, spot.y), max(DS.Space.s, space.size.height - controller.cardPanelHeight - DS.Space.s)))
+                    .transition(.opacity.combined(with: .scale(scale: 0.97, anchor: .topLeading)))
+            }
+        }
+        .onChange(of: controller.selection) { if controller.selection == .none { controller.cardPanelHeight = 0 } }
+    }
+
+    /// The panel's top left on screen, from where the selection is drawn on the canvas.
+    private var anchor: CGPoint? {
+        let view = controller.viewport, zoom = CGFloat(max(controller.zoom, 0.01))
+        func screen(_ p: CGPoint) -> CGPoint { CGPoint(x: (p.x - view.minX) * zoom, y: (p.y - view.minY) * zoom) }
+        let layout = controller.shownLayout
+        switch controller.selection {
+        case .none:
+            return nil
+        case .card(let id):
+            guard let frame = layout.frames[id] else { return nil }
+            return screen(frame.origin)
+        case .cards(let ids):
+            let frames = ids.compactMap { layout.frames[$0] }
+            guard let first = frames.first else { return nil }
+            let box = frames.dropFirst().reduce(first) { $0.union($1) }
+            return screen(CGPoint(x: box.maxX + CanvasGeometry.gridStep, y: box.minY))
+        case .link(let id):
+            let shown = layout.apply(to: controller.flow)
+            guard let link = shown.links.first(where: { $0.id == id }),
+                  let points = CanvasGeometry.route(of: link, in: shown), !points.isEmpty else { return nil }
+            let middle = points[points.count / 2]
+            let at = screen(middle)
+            return CGPoint(x: at.x - InspectorView.width / 2, y: at.y + DS.Space.m)
+        }
+    }
+}
+
+/// Settings for the selected card or link. Every kind of card gets the same three parts: a header that names it,
+/// rows for what it is set to, and a footer with what you can do to it.
 struct InspectorView: View {
     static let width: CGFloat = 320
     let controller: FlowController
@@ -258,6 +303,7 @@ private struct CardSettings: View {
                     .textRole(.caption)
                     .foregroundStyle(Theme.inkSecondary.ui)
             }
+            DoneButton(controller: controller)
         }
         .padding(.horizontal, DS.Space.m)
         .padding(.vertical, DS.Space.s)
@@ -877,6 +923,25 @@ private struct GroupName: View {
     }
 }
 
+/// Closes the settings on the canvas, as Esc or a click on the empty canvas does.
+private struct DoneButton: View {
+    let controller: FlowController
+
+    var body: some View {
+        Button { controller.select(.none) } label: { Image(systemName: "xmark") }
+            .buttonStyle(.panel(.quiet))
+            .keyboardShortcut(.cancelAction)
+            .accessibilityLabel("Close")
+            .help("Close these settings")
+    }
+}
+
+/// The kinds of card that can go on a link: those that take a message in and pass one on.
+private let kindsForALink: [CardKind] = CardKind.allCases.filter {
+    let card = Card.make(kind: $0, name: $0.label, x: 0, y: 0)
+    return acceptsInput(card) && !ports(of: card).isEmpty
+}
+
 private struct LinkSettings: View {
     let controller: FlowController
     let link: QueenBeeCore.Link
@@ -896,6 +961,7 @@ private struct LinkSettings: View {
                 Text("Link")
                     .textRole(.caption)
                     .foregroundStyle(Theme.inkSecondary.ui)
+                DoneButton(controller: controller)
             }
             .padding(.horizontal, DS.Space.m)
             .padding(.vertical, DS.Space.s)
@@ -910,6 +976,14 @@ private struct LinkSettings: View {
                     .buttonStyle(.panel(.quiet))
                     .help("Delete this link")
                 Spacer()
+                Menu("Add a step on this link") {
+                    ForEach(kindsForALink, id: \.self) { kind in
+                        Button(kind.label) { controller.insertCard(kind, onLink: link.id) }
+                    }
+                }
+                .menuStyle(.borderlessButton)
+                .fixedSize()
+                .help("Put a new card between the two cards this link joins")
             }
             .padding(.horizontal, DS.Space.s)
             .padding(.vertical, DS.Space.tight)

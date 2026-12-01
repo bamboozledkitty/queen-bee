@@ -14,6 +14,7 @@ All notable changes to Queen Bee are listed here. The format follows
 ### Changed
 
 - Agent cards on the Mac show a summary instead of their terminal: the model, effort and permission mode, the start of their instructions and of their latest reply. The canvas closes up around them, so a whole flow fits on the screen. A card shows its real terminal when the agent needs you (a permission prompt, a question, or Claude Code asking to trust the folder), while you type in it, and when you press Terminal on it; Summary folds it back. Cards to its right move along while it is open, and nothing about the flow file changes. A card waiting to restart for new settings says so with a Restart button.
+- A card's settings open on the canvas, on the card itself, instead of in a panel in the corner. The card grows to hold them, the cards beside it move along, and the rest of the flow steps back until you close them with ✕, Esc or a click on the canvas. A link's settings open under its middle, with Add a step on this link to put a new card between the two it joins. An Approval, Script or Delay card that starts waiting on you opens its settings by itself, so Approve, Allow and Send now are right there.
 
 ### Fixed
 

@@ -383,6 +383,10 @@ final class CanvasView: NSView, NSGestureRecognizerDelegate {
             }
             if card.kind == .start { context.isArmed = controller.isArmed(card) }
             if !view.isCurrent(card: card, context: context) { view.update(card: card, context: context) }
+            // While one card's settings are open on the canvas, the rest of the flow steps back.
+            let dimmed = controller.openCardID.map { $0 != card.id } ?? false
+            let alpha: CGFloat = dimmed ? Theme.Canvas.dimmedAlpha : 1
+            if view.alphaValue != alpha { view.alphaValue = alpha }
         }
         for (id, view) in cardViews where !seen.contains(id) {
             view.removeFromSuperview()
@@ -407,12 +411,8 @@ final class CanvasView: NSView, NSGestureRecognizerDelegate {
     /// The cards last brought into view, so a card is only moved to when the pick changes.
     private var revealedSelection: Set<String> = []
 
-    /// What the floating controls cover: the palette, and the inspector while a card or link is picked.
-    private var covered: CanvasObstruction {
-        var covered = AppServices.shared.canvasObstruction
-        if let controller, controller.selection != .none { covered.right += InspectorView.width + WorkspaceView.gap }
-        return covered
-    }
+    /// What the floating controls cover: the palette. The settings of what is picked sit on the canvas itself.
+    private var covered: CanvasObstruction { AppServices.shared.canvasObstruction }
 
     /// Pans, no more than needed, so `ids` sit in the part of the canvas the palette and the inspector leave clear.
     private func keepClear(of ids: Set<String>) {

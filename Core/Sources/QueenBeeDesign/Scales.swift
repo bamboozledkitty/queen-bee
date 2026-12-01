@@ -56,6 +56,12 @@ public enum DS {
     }
 
     /// Line widths.
+    /// How far something steps back so what matters stands out.
+    public enum Emphasis {
+        /// The rest of a flow while one card's settings are open, and the paths a run didn't take.
+        public static let dimmed: CGFloat = 0.45
+    }
+
     public enum Stroke {
         public static let hairline: CGFloat = 1
         public static let link: CGFloat = 1.5
