@@ -46,6 +46,103 @@ private struct StandInStrip: View {
     }
 }
 
+/// What an agent card shows while its terminal isn't needed: how it is set up, what it was asked to do, and the
+/// start of its latest reply. Talking to the agent happens in its terminal, which the Terminal button opens.
+private struct AgentSummary: View {
+    var model: String?
+    var effort: String?
+    var permissionMode: String?
+    var instructions: String
+    var reply: String?
+    var needsRestart: Bool
+    var isStandIn: Bool
+    /// Start agent, Restart agent or Retry when the session isn't running as it should; nil when it is.
+    var startTitle: String?
+    var onTerminal: () -> Void
+    var onRestart: () -> Void
+    var onStart: () -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: DS.Space.tight) {
+            HStack(spacing: DS.Space.xs) {
+                ForEach(chips, id: \.self) { chip in
+                    Text(chip)
+                        .textRole(.monoCaption)
+                        .foregroundStyle(Palette.textMuted.color)
+                        .padding(.horizontal, DS.Space.tight)
+                        .padding(.vertical, DS.Space.xxs)
+                        .background(Palette.hover.color, in: RoundedRectangle(cornerRadius: DS.Radius.xs, style: .continuous))
+                }
+                if isStandIn { StatusPill(Rehearsal.standInLabel, tone: .neutral, dot: false) }
+            }
+            Text(instructions.isEmpty ? "No instructions yet" : instructions)
+                .textRole(.caption)
+                .foregroundStyle(instructions.isEmpty ? Palette.textFaint.color : Palette.textMuted.color)
+                .lineLimit(2)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            Spacer(minLength: 0)
+            HStack(spacing: DS.Space.s) {
+                if needsRestart {
+                    Text("New settings apply after a restart")
+                        .textRole(.caption)
+                        .foregroundStyle(Palette.liveText.color)
+                        .lineLimit(1)
+                    Spacer(minLength: 0)
+                    Button("Restart", action: onRestart).buttonStyle(.ds(.secondary))
+                } else if let startTitle {
+                    Spacer(minLength: 0)
+                    Button(startTitle, action: onStart).buttonStyle(.ds(.secondary))
+                } else {
+                    Text(reply.map { "“\($0.replacingOccurrences(of: "\n", with: " "))”" } ?? "")
+                        .textRole(.caption)
+                        .italic()
+                        .foregroundStyle(Palette.textFaint.color)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                    Spacer(minLength: 0)
+                }
+                Button(action: onTerminal) {
+                    Label("Terminal", systemImage: "terminal")
+                }
+                .buttonStyle(.ds(.ghost))
+                .help("Open this agent's terminal on the canvas")
+            }
+        }
+        .padding(.horizontal, DS.Space.m)
+        .padding(.vertical, DS.Space.s)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+    }
+
+    private var chips: [String] {
+        [model, effort, permissionMode].compactMap { $0?.isEmpty == false ? $0 : nil }
+    }
+}
+
+/// The strip over an open terminal: what the agent is set to, and the way back to its summary.
+private struct TerminalStrip: View {
+    var reason: String?
+    /// The terminal is open because the person opened it or is typing in it, so it can fold back. While the agent
+    /// waits on them it stays open, and Summary isn't offered.
+    var canFold = true
+    var onSummary: () -> Void
+
+    var body: some View {
+        HStack(spacing: DS.Space.s) {
+            if let reason {
+                Text(reason).textRole(.caption).foregroundStyle(Palette.textFaint.color).lineLimit(1)
+            }
+            Spacer(minLength: 0)
+            if canFold {
+                Button("Summary", action: onSummary)
+                    .buttonStyle(.ds(.ghost))
+                    .help("Fold this card back to its summary. The agent keeps going.")
+            }
+        }
+        .padding(.horizontal, DS.Space.s)
+        .padding(.vertical, DS.Space.xxs)
+    }
+}
+
 /// An agent's card: its live terminal under the title, its session's state beside the name,
 /// and a Start button while no session is running.
 final class AgentCardView: CardView {
@@ -68,6 +165,14 @@ final class AgentCardView: CardView {
     private let browserRule = NSView()
     /// The Error output's row at the card's foot, below the terminal.
     private let errorRow = PortRowView()
+    /// The card's usual face, in place of the terminal.
+    private let summary = NSHostingView(rootView: AgentSummary(instructions: "", needsRestart: false, isStandIn: false,
+                                                               onTerminal: {}, onRestart: {}, onStart: {}))
+    /// Above an open terminal: why it is open and the way back to the summary.
+    private let terminalStrip = NSHostingView(rootView: TerminalStrip(reason: nil, onSummary: {}))
+    private var face: CardFace = .summary
+    /// The card's own size, which the terminal keeps while the card is drawn compact.
+    private var ownSize: CGSize = .zero
 
     override var overviewText: String { stateText }
 
@@ -87,6 +192,8 @@ final class AgentCardView: CardView {
 
         content.addSubview(startButton)
         content.addSubview(errorRow)
+        content.addSubview(summary)
+        content.addSubview(terminalStrip)
 
         browserRule.wantsLayer = true
         browserRule.isHidden = true
@@ -108,7 +215,7 @@ final class AgentCardView: CardView {
     /// The canvas scrolled or zoomed. A browser that can't be seen, or is too small to read, stops streaming.
     func updateBrowserVisibility() {
         guard let browserPane else { return }
-        browserPane.isInView = zoom >= Self.overviewBelow && !browserPane.visibleRect.isEmpty
+        browserPane.isInView = face == .terminal && zoom >= Self.overviewBelow && !browserPane.visibleRect.isEmpty
     }
 
     override var zoom: CGFloat {
@@ -116,9 +223,23 @@ final class AgentCardView: CardView {
             updateBrowserVisibility()
             // Under the overview the terminal can't be seen, and drawing it is the costliest part of a card.
             // Its session runs on and keeps what it prints, so it is whole again when the canvas zooms back in.
-            let covered = zoom < Self.overviewBelow
-            if terminalHolder.isHidden != covered { terminalHolder.isHidden = covered }
+            applyFace()
         }
+    }
+
+    /// Shows the summary or the terminal. The terminal is hidden, never taken out or resized, so its session and
+    /// its size don't change when the card's face does. Under the overview neither shows: the terminal can't be
+    /// seen there, and drawing it is the costliest part of a card.
+    private func applyFace() {
+        let covered = zoom < Self.overviewBelow
+        let showsTerminal = face == .terminal && !covered
+        if terminalHolder.isHidden == showsTerminal { terminalHolder.isHidden = !showsTerminal }
+        summary.isHidden = face != .summary
+        terminalStrip.isHidden = !showsTerminal
+        resizeGrip.isHidden = face == .summary
+        browserPane?.isHidden = face == .summary
+        browserRule.isHidden = browserPane == nil || face == .summary
+        updateBrowserVisibility()
     }
 
     override func removeFromSuperview() {
@@ -163,13 +284,39 @@ final class AgentCardView: CardView {
             standInStrip.isHidden = !isStandIn
             needsLayout = true
         }
-        startButton.isHidden = isStandIn || (live && !context.isSlowToStart && !lastTurnFailed)
+        // On the summary, starting is offered there instead.
+        startButton.isHidden = isStandIn || (live && !context.isSlowToStart && !lastTurnFailed) || context.face == .summary
         startTitle = context.isSlowToStart ? "Retry" : state == .exited || lastTurnFailed ? "Restart agent" : "Start agent"
         startButton.toolTip = context.isSlowToStart ? "Stop this agent's Claude Code and start it again"
             : lastTurnFailed ? "Stop this agent's Claude Code and start it again, carrying on its conversation" : nil
         isSlowToStart = context.isSlowToStart && !context.isStandIn
         errorRow.set(name: portLabel("error"), count: context.mark.ports["error"] ?? 0,
                      isLatest: context.mark.lastPort == "error", isRunning: context.isRunning)
+        let wasFace = face
+        face = context.face
+        ownSize = context.ownSize
+        let id = new.id
+        let canStart = !isStandIn && (!live || context.isSlowToStart || lastTurnFailed)
+        summary.rootView = AgentSummary(
+            model: new.model, effort: new.effort, permissionMode: new.permissionMode,
+            instructions: (new.instructions ?? "").trimmingCharacters(in: .whitespacesAndNewlines),
+            reply: context.lastReply?.trimmingCharacters(in: .whitespacesAndNewlines),
+            needsRestart: context.needsRestart, isStandIn: context.isStandIn,
+            startTitle: canStart ? startTitle : nil,
+            onTerminal: { [weak self] in self?.canvas?.controller?.setTerminalOpen(true, forCard: id) },
+            onRestart: { [weak self] in self?.canvas?.controller?.startSession(forCard: id) },
+            onStart: { [weak self] in self?.startSession() })
+        // While the agent waits on the person, or the card has a browser to watch, the terminal stays open.
+        let waitsOnYou = state == .needsYou || asked != nil || context.isSlowToStart || new.browser == true
+        let reason: String? = state == .needsYou ? "Waiting for your answer"
+            : asked != nil ? "Asked you a question" : nil
+        terminalStrip.rootView = TerminalStrip(reason: reason, canFold: !waitsOnYou) { [weak self] in
+            guard let self, let controller = self.canvas?.controller else { return }
+            controller.setTerminalOpen(false, forCard: id)
+            self.canvas?.takeFocus()
+        }
+        if wasFace != face { needsLayout = true }
+        applyFace()
         super.update(card: new, context: context)
     }
 
@@ -184,11 +331,21 @@ final class AgentCardView: CardView {
         let foot = CanvasGeometry.portRowHeight
         let above = max(0, content.bounds.height - foot)
         errorRow.frame = NSRect(x: 1, y: above, width: max(0, content.bounds.width - 2), height: foot)
-        var left = CGRect(x: 0, y: 0, width: content.bounds.width, height: above)
+        summary.frame = NSRect(x: 0, y: 0, width: content.bounds.width, height: above)
+        // The terminal is laid out for the card's own size whichever face shows, so the session's columns and
+        // rows stay put; on the summary it is hidden.
+        let ownContent = face == .terminal || ownSize == .zero
+            ? content.bounds.size
+            : CGSize(width: ownSize.width, height: max(0, ownSize.height - CanvasGeometry.titleHeight))
+        let ownAbove = max(0, ownContent.height - foot)
+        // The strip's room is kept on both faces, so the terminal's size is the same whichever shows.
+        let strip = terminalStrip.fittingSize.height
+        terminalStrip.frame = NSRect(x: 0, y: 0, width: content.bounds.width, height: strip)
+        var left = CGRect(x: 0, y: strip, width: ownContent.width, height: max(0, ownAbove - strip))
         if let browserPane {
-            left.size.width = (content.bounds.width / 2).rounded()
-            browserRule.frame = CGRect(x: left.maxX, y: 0, width: 1, height: above)
-            browserPane.frame = CGRect(x: left.maxX + 1, y: 0, width: content.bounds.width - left.maxX - 1, height: above)
+            left.size.width = (ownContent.width / 2).rounded()
+            browserRule.frame = CGRect(x: left.maxX, y: left.minY, width: 1, height: left.height)
+            browserPane.frame = CGRect(x: left.maxX + 1, y: left.minY, width: ownContent.width - left.maxX - 1, height: left.height)
         }
         terminalHolder.frame = left
         let inStrip = isSlowToStart || lastTurnFailed
@@ -200,7 +357,7 @@ final class AgentCardView: CardView {
         }
         startButton.frame.size = startButton.fittingSize
         startButton.frame.origin = CGPoint(x: left.minX + (left.width - startButton.frame.width) / 2,
-                                           y: inStrip ? DS.Space.xs : (left.height - startButton.frame.height) / 2)
+                                           y: left.minY + (inStrip ? DS.Space.xs : (left.height - startButton.frame.height) / 2))
         // The strip sits above the terminal, not over it, so the foot of the terminal stays in view.
         var area = terminalHolder.bounds.insetBy(dx: 6, dy: 4)
         if inStrip {

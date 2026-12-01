@@ -13,6 +13,7 @@ struct FlowHeader: View {
     @FocusState private var isFocused: Bool
     @State private var deleting: FlowController?
     private var services: AppServices { AppServices.shared }
+    @State private var showsHistory = false
 
     var body: some View {
         HStack(spacing: DS.Space.s) {
@@ -32,6 +33,11 @@ struct FlowHeader: View {
                 .buttonStyle(.dsIcon)
                 .accessibilityLabel(services.isPinned(controller) ? "Unpin" : "Pin")
                 .help("Pin this flow to the top of the sidebar")
+                Button { showsHistory.toggle() } label: { Image(systemName: "clock.arrow.circlepath") }
+                    .buttonStyle(.dsIcon)
+                    .accessibilityLabel("History")
+                    .help("Earlier versions of this flow: look at one, or restore it")
+                    .popover(isPresented: $showsHistory, arrowEdge: .bottom) { HistoryList(controller: controller) }
                 Menu {
                     Button("Rename…") { startRenaming(controller) }
                     Button("Flow Settings…") {
@@ -155,6 +161,20 @@ struct FlowHeader: View {
             .help("Go to the card that is waiting on you")
         } else if controller.isRunning {
             StatusPill((controller.isRehearsing ? "Rehearsing" : "Running") + RunsList.handOffs(controller.handOffs), tone: .live)
+        } else if controller.previewVersion == nil, let problem = controller.firstProblem, let card = controller.flow.card(problem.cardID) {
+            // The flow reads top to bottom, left to right, and so do its problems: the first one is named, and Show
+            // goes to it. Fixing it moves this on to the next.
+            Button {
+                controller.showsFlowSettings = false
+                controller.select(.card(card.id))
+                controller.canvas?.zoom(toCard: card.id)
+            } label: {
+                StatusPill((problem.count == 1 ? "1 problem: " : "\(problem.count) problems: ") + "\(card.name): \(problem.text)", tone: .fail)
+                    .lineLimit(1)
+                    .frame(maxWidth: 420)
+            }
+            .buttonStyle(.plain)
+            .help("Go to the card with this problem")
         }
         // The branch the flow works on, or its worktree's: one place for the whole flow.
         if let chip = controller.workplaceChip {
@@ -173,7 +193,7 @@ struct FlowHeader: View {
             HStack(spacing: 0) {
                 Button { controller.askToRun() } label: { Label("Run", systemImage: "play.fill") }
                     .buttonStyle(.ds(.primary, joined: .trailing))
-                    .disabled(!controller.canRun)
+                    .disabled(!controller.canRun || controller.previewVersion != nil)
                     .help(runHelp(controller))
                 // The arrow is the other half of the Run button, as the Restart button's arrow is inside it. With
                 // several Start cards it says which one: a plain click on Run uses the selected one, or the first.
@@ -192,7 +212,7 @@ struct FlowHeader: View {
                     .menuIndicator(.hidden)
                     .buttonStyle(.ds(.primary, joined: .leading))
                     .fixedSize()
-                    .disabled(!controller.canRun)
+                    .disabled(!controller.canRun || controller.previewVersion != nil)
                     .accessibilityLabel(several ? "Run from…" : "More ways to run")
                     .help(several ? "This flow has \(controller.startCards.count) Start cards. Choose which one to run from, or rehearse the flow."
                           : "Rehearse the flow: a cheap run on Haiku that leaves your files and your agents' conversations alone")

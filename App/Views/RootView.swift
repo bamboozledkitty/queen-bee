@@ -119,6 +119,9 @@ struct WorkspaceView: View {
                         .environment(\.orchestratorIsShowing, showsPanel && tab == .orchestrator)
                         .padding(Self.gap)
                         .id(controller.objectID)
+                        // The selection's settings, on the canvas over it.
+                        CardPanelLayer(controller: controller)
+                            .id(controller.objectID)
                         FlowSettingsButton(controller: controller)
                             .padding(Self.gap)
                             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
@@ -194,14 +197,6 @@ struct CanvasControls: View {
             .allowsHitTesting(false)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .overlay(alignment: .topLeading) { PaletteView(controller: controller) }
-            .overlay(alignment: .topTrailing) {
-                if controller.selection != .none {
-                    // Under the settings button, which has this corner.
-                    InspectorView(controller: controller)
-                        .padding(.top, DS.Size.bar + DS.Space.s)
-                        .transition(.opacity.combined(with: .scale(scale: 0.97, anchor: .topTrailing)))
-                }
-            }
             .overlay(alignment: .top) {
                 VStack(spacing: DS.Space.s) {
                     if let message = services.problem ?? controller.banner {
@@ -211,6 +206,8 @@ struct CanvasControls: View {
                     }
                     RunProgressPill(controller: controller)
                         .padding(.top, DS.Space.s)
+                    OrchestratorChangesBar(controller: controller)
+                    VersionPreviewBar(controller: controller)
                 }
             }
             .overlay(alignment: .bottomLeading) { StatusStrip(controller: controller, showLog: showLog) }
@@ -269,5 +266,115 @@ struct WelcomeView: View {
                 .keyboardShortcut(.defaultAction)
         }
         .padding(DS.Space.page)
+    }
+}
+
+/// Says what the orchestrator just changed in the flow, while it is marked on the canvas: show it, undo all of it, or
+/// keep it and take the marks away.
+struct OrchestratorChangesBar: View {
+    let controller: FlowController
+
+    var body: some View {
+        let changes = controller.orchestratorChanges
+        // While an earlier version is on show, the bar would be about a flow that isn't on the canvas.
+        if !changes.isEmpty, controller.previewVersion == nil {
+            HStack(spacing: DS.Space.m) {
+                Image(systemName: "sparkles").foregroundStyle(Palette.accent.color).accessibilityHidden(true)
+                Text(changes.count == 1 ? "The orchestrator changed 1 thing" : "The orchestrator changed \(changes.count) things")
+                    .textRole(.label)
+                Button("Show") { controller.canvas?.zoom(toCards: changes.shown) }
+                    .buttonStyle(.ds(.ghost))
+                    .disabled(changes.shown.isEmpty)
+                Button("Undo All") { controller.undoOrchestratorChanges() }
+                    .buttonStyle(.ds(.secondary))
+                Button { controller.keepOrchestratorChanges() } label: { Image(systemName: "xmark") }
+                    .buttonStyle(.ds(.ghost))
+                    .accessibilityLabel("Keep the changes")
+                    .help("Keep the changes and take the marks away")
+            }
+            .padding(.horizontal, DS.Space.m)
+            .padding(.vertical, DS.Space.xs)
+            .floatingPanel()
+            .transition(.opacity)
+        }
+    }
+}
+
+/// While an earlier version of the flow is on the canvas: when it is from, and the two ways back.
+struct VersionPreviewBar: View {
+    let controller: FlowController
+
+    var body: some View {
+        if let version = controller.previewVersion {
+            HStack(spacing: DS.Space.m) {
+                Image(systemName: "clock.arrow.circlepath").foregroundStyle(Palette.accent.color).accessibilityHidden(true)
+                Text("Looking at the flow as it was \(version.at.formatted(date: .abbreviated, time: .shortened)) · \(version.summary)")
+                    .textRole(.label)
+                    .lineLimit(1)
+                Button("Back to Now") { controller.endPreview() }
+                    .buttonStyle(.ds(.secondary))
+                Button("Restore This Version") { controller.restore(version) }
+                    .buttonStyle(.ds(.primary))
+                    .help("Make this the flow again. You can undo it, and the flow as it is now stays in History.")
+            }
+            .padding(.horizontal, DS.Space.m)
+            .padding(.vertical, DS.Space.xs)
+            .floatingPanel()
+            .transition(.opacity)
+        }
+    }
+}
+
+/// The flow's saved versions, newest first, with who made each and what it changed. Picking one shows it on the
+/// canvas.
+struct HistoryList: View {
+    let controller: FlowController
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            HStack {
+                Text("History").textRole(.label)
+                Spacer()
+                Text("Kept for 30 days").textRole(.caption).foregroundStyle(Palette.textFaint.color)
+            }
+            .padding(.horizontal, DS.Space.m)
+            .padding(.vertical, DS.Space.s)
+            DSDivider()
+            if controller.versions.isEmpty {
+                Text("Versions appear here as the flow is changed and saved.")
+                    .textRole(.caption)
+                    .foregroundStyle(Palette.textMuted.color)
+                    .padding(DS.Space.m)
+            } else {
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 0) {
+                        ForEach(Array(controller.versions.enumerated()), id: \.element.id) { index, version in
+                            Button {
+                                if index == 0 { controller.endPreview() } else { controller.preview(version) }
+                            } label: {
+                                HStack(alignment: .firstTextBaseline, spacing: DS.Space.s) {
+                                    StatusPill(version.author.label, tone: version.author == .person ? .neutral : .accent, dot: false)
+                                    VStack(alignment: .leading, spacing: DS.Space.xxs) {
+                                        Text(index == 0 ? "Now · \(version.summary)" : version.summary).textRole(.body).lineLimit(1)
+                                        Text(version.at.formatted(date: .abbreviated, time: .shortened))
+                                            .textRole(.caption)
+                                            .foregroundStyle(Palette.textFaint.color)
+                                    }
+                                    Spacer(minLength: 0)
+                                }
+                                .padding(.horizontal, DS.Space.m)
+                                .padding(.vertical, DS.Space.s)
+                                .contentShape(Rectangle())
+                                .background(controller.previewVersion?.id == version.id ? Palette.selected.color : .clear)
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                }
+                .frame(maxHeight: 360)
+            }
+        }
+        .frame(width: 340)
+        .onAppear { controller.loadVersions() }
     }
 }

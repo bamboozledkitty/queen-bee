@@ -280,7 +280,7 @@ final class CanvasView: NSView, NSGestureRecognizerDelegate {
             document.needsDisplay = true
             cardViews.values.forEach { $0.zoom = scrollView.magnification }
             // A group's name strip grows as the canvas zooms out, which moves its frame.
-            if !groupViews.isEmpty { syncGroups(controller.flow, controller) }
+            if !groupViews.isEmpty { syncGroups(shownFlow, controller) }
         }
     }
 
@@ -299,12 +299,20 @@ final class CanvasView: NSView, NSGestureRecognizerDelegate {
 
     private func sync() {
         guard let controller else { return }
-        let flow = controller.flow
+        // Cards are drawn where the layout puts them: agents on their summary compact, and cards level with one that
+        // grew moved along. Everything placed on the canvas reads this copy; edits go to the flow itself.
+        let layout = controller.shownLayout
+        let flow = layout.apply(to: controller.displayedFlow)
+        shownLayout = layout
+        shownFlow = flow
         // Wiring warnings, plus the ones about Flow cards, which need the whole project and so are worked out once.
-        let warnings = controller.warnings.merging(controller.nestingWarnings) { own, _ in own }
+        let warnings = controller.allWarnings
         linkLayer.flow = flow
         linkLayer.passes = controller.linkPasses
         linkLayer.liveLinkIDs = controller.liveLinkIDs
+        // Where the run on show didn't go: the other side of each choice it made, and what only that side reaches.
+        let untaken = QueenBeeCore.untaken(in: flow, marks: controller.marks)
+        linkLayer.untakenLinkIDs = untaken.links
         if case .link(let id) = controller.selection { linkLayer.selectedLinkID = id } else { linkLayer.selectedLinkID = nil }
 
         // Who feeds each card and which outputs each card uses, worked out once rather than once per card.
@@ -330,6 +338,7 @@ final class CanvasView: NSView, NSGestureRecognizerDelegate {
             }
             var context = CardContext()
             context.isSelected = controller.selection.cardIDs.contains(card.id)
+            context.isOpen = controller.openCardID == card.id && controller.cardPanelHeight > 0
             context.isFocused = controller.focusedCardID == card.id
             context.linkedInputs = senders[card.id] != nil
             context.linkedPorts = usedPorts[card.id] ?? []
@@ -357,6 +366,7 @@ final class CanvasView: NSView, NSGestureRecognizerDelegate {
                     : hold.needsAllow ? "Waiting for you to let its command run" : "Running its command…"
             }
             context.mark = controller.marks[card.id] ?? RunMark()
+            context.orchestratorChange = controller.orchestratorChange(ofCard: card.id)
             context.isRunning = controller.isRunning
             if card.kind == .agent, let agentView = view as? AgentCardView {
                 // In a rehearsal the card shows its stand-in, whose state is the one that matters to the run.
@@ -369,11 +379,19 @@ final class CanvasView: NSView, NSGestureRecognizerDelegate {
                     || (controller.isRunning && context.mark.arrivals > context.mark.passes)
                 if controller.awaitingAnswer.contains(card.id) { context.waiting = "awaiting answer" }
                 if let used = controller.runUsage(forCard: card.id), !used.isZero { context.cost = used.price }
+                context.face = controller.face(ofCard: card.id)
+                context.isTerminalPinned = controller.pinnedTerminals.contains(card.id)
+                context.lastReply = session.lastReply
+                if let own = controller.displayedFlow.card(card.id) { context.ownSize = CGSize(width: own.width, height: own.height) }
                 agentView.attach(terminal: session.view)
                 agentView.attach(browser: controller.browserTab(forCard: card.id))
             }
             if card.kind == .start { context.isArmed = controller.isArmed(card) }
             if !view.isCurrent(card: card, context: context) { view.update(card: card, context: context) }
+            // While one card's settings are open on the canvas, the rest of the flow steps back.
+            let dimmed = (controller.openCardID.map { $0 != card.id } ?? false) || untaken.cards.contains(card.id)
+            let alpha: CGFloat = dimmed ? Theme.Canvas.dimmedAlpha : 1
+            if view.alphaValue != alpha { view.alphaValue = alpha }
         }
         for (id, view) in cardViews where !seen.contains(id) {
             view.removeFromSuperview()
@@ -391,21 +409,34 @@ final class CanvasView: NSView, NSGestureRecognizerDelegate {
         }
     }
 
+    /// The flow as drawn, and the layout that made it, from the last sync.
+    private(set) var shownFlow = Flow(name: "")
+    private(set) var shownLayout = ShownLayout(flow: Flow(name: ""), faces: [:])
+
+    /// Zooms so all of `ids` are in view.
+    func zoom(toCards ids: Set<String>) {
+        let frames = shownFlow.cards.filter { ids.contains($0.id) }.map(CanvasGeometry.frame(of:))
+        guard let first = frames.first else { return }
+        fit(frames.dropFirst().reduce(first) { $0.union($1) }.insetBy(dx: -40, dy: -40))
+    }
+
+    /// Gives the keyboard to an agent card's terminal: in a rehearsal, its stand-in's.
+    func focusTerminal(ofCard id: String) {
+        guard let terminal = controller?.shownSessionIfAny(forCard: id)?.view else { return }
+        window?.makeFirstResponder(terminal)
+    }
+
     /// The cards last brought into view, so a card is only moved to when the pick changes.
     private var revealedSelection: Set<String> = []
 
-    /// What the floating controls cover: the palette, and the inspector while a card or link is picked.
-    private var covered: CanvasObstruction {
-        var covered = AppServices.shared.canvasObstruction
-        if let controller, controller.selection != .none { covered.right += InspectorView.width + WorkspaceView.gap }
-        return covered
-    }
+    /// What the floating controls cover: the palette. The settings of what is picked sit on the canvas itself.
+    private var covered: CanvasObstruction { AppServices.shared.canvasObstruction }
 
     /// Pans, no more than needed, so `ids` sit in the part of the canvas the palette and the inspector leave clear.
     private func keepClear(of ids: Set<String>) {
         // A click or drag is under way: moving the canvas now would move the card out from under the pointer.
         guard NSEvent.pressedMouseButtons == 0, let controller else { return }
-        let boxes = controller.flow.cards.filter { ids.contains($0.id) && cardViews[$0.id]?.isHidden != true }.map(CanvasGeometry.frame(of:))
+        let boxes = shownFlow.cards.filter { ids.contains($0.id) && cardViews[$0.id]?.isHidden != true }.map(CanvasGeometry.frame(of:))
         guard let first = boxes.first else { return }
         let box = boxes.dropFirst().reduce(first) { $0.union($1) }
         let zoom = max(scrollView.magnification, 0.01)
@@ -764,7 +795,7 @@ final class CanvasView: NSView, NSGestureRecognizerDelegate {
         let box = CGRect(x: min(start.x, now.x), y: min(start.y, now.y), width: abs(now.x - start.x), height: abs(now.y - start.y))
         overlay.marquee = box
         // Cards folded away in a group can't be seen, so a box drawn over where they were doesn't take them.
-        let inside = controller.flow.cards.filter { cardViews[$0.id]?.isHidden != true && CanvasGeometry.frame(of: $0).intersects(box) }.map(\.id)
+        let inside = shownFlow.cards.filter { cardViews[$0.id]?.isHidden != true && CanvasGeometry.frame(of: $0).intersects(box) }.map(\.id)
         controller.select(.of(marqueeBase.union(inside)))
     }
 
@@ -850,17 +881,19 @@ final class CanvasView: NSView, NSGestureRecognizerDelegate {
     /// Moves the cards a drag carries to their origins plus `translation`, settled against the
     /// other cards and the grid by where the card under the pointer lands. Option turns that off.
     func drag(_ origins: [String: CGPoint], primary: String, by translation: CGPoint) {
-        guard let controller, let card = controller.flow.card(primary), let start = origins[primary] else { return }
+        guard let controller, let card = shownFlow.card(primary), let start = origins[primary] else { return }
         var offset = CGSize(width: translation.x, height: translation.y)
         if NSEvent.modifierFlags.contains(.option) {
             overlay.guides = []
         } else {
-            let moving = CGRect(x: start.x + translation.x, y: start.y + translation.y, width: card.width, height: card.height)
-            let others = controller.flow.cards.filter { origins[$0.id] == nil && cardViews[$0.id]?.isHidden != true }.map(CanvasGeometry.frame(of:))
+            // Snapped where it is drawn, which may be moved along from where it sits in the flow.
+            let drawnX = start.x + (shownLayout.shifts[primary] ?? 0)
+            let moving = CGRect(x: drawnX + translation.x, y: start.y + translation.y, width: card.width, height: card.height)
+            let others = shownFlow.cards.filter { origins[$0.id] == nil && cardViews[$0.id]?.isHidden != true }.map(CanvasGeometry.frame(of:))
             // Six points on screen, whatever the zoom.
             let reach = 6 / max(scrollView.magnification, 0.01)
             let settled = Snapping.snap(moving, to: others, grid: CanvasGeometry.gridStep, tolerance: reach)
-            offset = CGSize(width: settled.origin.x - start.x, height: settled.origin.y - start.y)
+            offset = CGSize(width: settled.origin.x - drawnX, height: settled.origin.y - start.y)
             overlay.guides = settled.guides
         }
         controller.moveCards(from: origins, by: offset)
@@ -875,7 +908,8 @@ final class CanvasView: NSView, NSGestureRecognizerDelegate {
     /// A link is being dragged out of a port. The card under the pointer shows whether the
     /// link would be taken there.
     func showPendingLink(from cardID: String, port: String, start: CGPoint, to point: CGPoint) {
-        guard let flow = controller?.flow, let source = flow.card(cardID) else { return }
+        let flow = shownFlow
+        guard let source = flow.card(cardID) else { return }
         let target = card(at: point).flatMap { $0.id == cardID ? nil : $0 }
         let accepts = target.map { flow.linkProblem(from: cardID, port: port, to: $0.id) == nil } ?? false
         for (id, view) in cardViews {
@@ -895,7 +929,7 @@ final class CanvasView: NSView, NSGestureRecognizerDelegate {
 
     private func card(at point: CGPoint) -> Card? {
         // A card folded away in a group can't be dropped on.
-        controller?.flow.cards.last { cardViews[$0.id]?.isHidden != true && CanvasGeometry.frame(of: $0).insetBy(dx: -CardView.gutter, dy: 0).contains(point) }
+        shownFlow.cards.last { cardViews[$0.id]?.isHidden != true && CanvasGeometry.frame(of: $0).insetBy(dx: -CardView.gutter, dy: 0).contains(point) }
     }
 
     func finishLink(from cardID: String, port: String, at point: CGPoint) {
@@ -928,6 +962,22 @@ final class CanvasView: NSView, NSGestureRecognizerDelegate {
         return window.firstResponder === page
     }
 
+    func testClick(cardID: String, dx: Double, dy: Double) -> String? {
+        guard let window, let card = shownFlow.card(cardID) else { return nil }
+        let frame = CanvasGeometry.frame(of: card)
+        let spot = CGPoint(x: dx < 0 ? frame.maxX + dx : frame.minX + dx, y: dy < 0 ? frame.maxY + dy : frame.minY + dy)
+        let inWindow = document.convert(spot, to: nil)
+        var chain: [String] = []
+        var view = window.contentView?.hitTest(window.contentView?.superview?.convert(inWindow, from: nil) ?? inWindow)
+        while let v = view, chain.count < 6 { chain.append(String(describing: type(of: v))); view = v.superview }
+        for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+            guard let event = NSEvent.mouseEvent(with: type, location: inWindow, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                                                 windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1) else { continue }
+            window.sendEvent(event)
+        }
+        return chain.joined(separator: " < ")
+    }
+
     func testFocus(cardID: String?) {
         // The terminal on show: in a rehearsal, the card's stand-in.
         if let cardID, let terminal = controller?.shownSessionIfAny(forCard: cardID)?.view {
@@ -940,7 +990,7 @@ final class CanvasView: NSView, NSGestureRecognizerDelegate {
     /// Drags a link out of a card to an edge of the canvas and holds it there, as the canvas
     /// pans, until the pointer is over the card it is meant for. Then lets go.
     func testEdgeLink(from cardID: String, port: String, to targetID: String, edge: String) async {
-        guard let source = controller?.flow.card(cardID) else { return }
+        guard let source = shownFlow.card(cardID) else { return }
         let start = CanvasGeometry.outputPoint(of: source, port: port)
         testPointer = document.convert(start, to: nil)
         beginEdgePan { [weak self] in
@@ -987,12 +1037,12 @@ final class CanvasView: NSView, NSGestureRecognizerDelegate {
     func testScroll(cardID: String?, dy: Double, mode: String, withCommand: Bool = false) -> String? {
         guard let window, let controller else { return nil }
         let target: CGPoint
-        if let cardID, let card = controller.flow.card(cardID) {
+        if let cardID, let card = shownFlow.card(cardID) {
             target = CGPoint(x: card.x + card.width / 2, y: card.y + card.height / 2)
         } else {
             // A spot on the visible canvas that no card covers.
             let r = scrollView.documentVisibleRect
-            let frames = controller.flow.cards.map { CanvasGeometry.frame(of: $0).insetBy(dx: -20, dy: -20) }
+            let frames = shownFlow.cards.map { CanvasGeometry.frame(of: $0).insetBy(dx: -20, dy: -20) }
             // Away from the corners, where the palette, zoom control and status line float.
             var spot = CGPoint(x: r.midX, y: r.maxY - 90 / max(scrollView.magnification, 0.01))
             var tries = 0
@@ -1078,7 +1128,8 @@ final class CanvasView: NSView, NSGestureRecognizerDelegate {
 
     /// Shows the whole flow. `atMost` stops a flow of a few small cards being blown up to fill the window.
     func zoomToFit(atMost: CGFloat? = nil) {
-        guard let cards = controller?.flow.cards, !cards.isEmpty else { return }
+        let cards = shownFlow.cards
+        guard !cards.isEmpty else { return }
         let box = cards.map(CanvasGeometry.frame(of:)).reduce(CGRect.null) { $0.union($1) }.insetBy(dx: -40, dy: -40)
         fit(box, atMost: atMost)
     }
@@ -1122,7 +1173,7 @@ final class CanvasView: NSView, NSGestureRecognizerDelegate {
     }
 
     func zoom(toCard id: String) {
-        guard let card = controller?.flow.card(id) else { return }
+        guard let card = shownFlow.card(id) else { return }
         fit(CanvasGeometry.frame(of: card).insetBy(dx: -40, dy: -40))
     }
 }

@@ -68,6 +68,9 @@ final class FlowController: ToolHost {
     var selection: Selection = .none
     /// The agent card whose terminal has the keyboard.
     var focusedCardID: String?
+    /// Agent cards whose terminal the person opened from the card. The rest show their summary unless the agent
+    /// needs them or they are typing in it (`face(of:)`).
+    var pinnedTerminals: Set<String> = []
     private(set) var log: [LogLine] = []
     /// Each End card's latest final answer.
     private(set) var results: [String: String] = [:]
@@ -177,7 +180,17 @@ final class FlowController: ToolHost {
     /// Every flow's history is written through this, so an older save never lands on top of a newer one.
     private static let historyWriter = LatestWins()
     /// Messages waiting at Approval and Script cards in the run that is going.
-    private(set) var holds: [PendingHold] = []
+    private(set) var holds: [PendingHold] = [] {
+        didSet {
+            // A card that starts waiting on the person opens its settings on the canvas, where Approve, Allow and
+            // Send now are, unless the person is already busy with something else there.
+            let old = Set(oldValue.map(\.cardID))
+            if let new = holds.first(where: { !old.contains($0.cardID) && $0.kind != .flow }),
+               selection == .none, focusedCardID == nil {
+                selection = .card(new.cardID)
+            }
+        }
+    }
     /// The work behind each hold that runs by itself: a script's command, or a Flow card's inner run.
     @ObservationIgnored private var holdTasks: [String: Task<Void, Never>] = [:]
     /// When each hold with a time limit began waiting, and the limit its clock was set for.
@@ -773,6 +786,9 @@ final class FlowController: ToolHost {
     /// The flow came on screen: start its sessions, once `claude` has been found.
     func open() {
         guard !isOpen else { return }
+        history.prune(before: Date.now.addingTimeInterval(-FlowHistory.keepFor))
+        // The flow as it was before anything is changed, so the first change can be gone back on too.
+        try? history.record(flow, by: .person, at: .now)
         isOpen = true
         isClosed = false
         // Opened by somebody: every agent in it starts, whoever added the card.
@@ -845,6 +861,14 @@ final class FlowController: ToolHost {
     /// the Edit menu calls it. Changes with the same `key` made close together undo as one.
     @discardableResult
     private func perform(_ name: String, key: String? = nil, undoable: Bool = true, _ body: (inout Flow) throws -> Void) -> Bool {
+        // An old version on show can be looked at, not changed: Back to now or Restore first.
+        if previewVersion != nil {
+            banner = "You're looking at an earlier version. Go back to now, or restore it, to make changes."
+            return false
+        }
+        // A change of the person's own takes over from what the orchestrator did: its marks go.
+        if !isUndoingOrchestrator { orchestratorBefore = nil }
+        lastAuthor = .person
         var copy = flow
         do {
             try body(&copy)
@@ -962,6 +986,22 @@ final class FlowController: ToolHost {
     }
 
     /// Asks before something stops agents in the middle of their work. True to go ahead.
+    /// Deleting a card with several ways out, such as an If, can leave the cards they led to with nothing leading to
+    /// them. Asks first, naming those cards. Undo brings everything back either way.
+    private func mayLeaveUnreached(_ ids: Set<String>) -> Bool {
+        let left = unreachedAfterDeleting(ids, in: flow).compactMap { flow.card($0)?.name }
+        guard !left.isEmpty, !TestHarness.isEnabled else { return true }
+        let names = Self.namesList(left)
+        let deleting = ids.count == 1 ? flow.card(ids.first!)?.name ?? "this card" : "these cards"
+        let alert = NSAlert()
+        alert.alertStyle = .warning
+        alert.messageText = "Delete \(deleting)?"
+        alert.informativeText = "Its ways out lead to \(names). \(left.count == 1 ? "It stays" : "They stay") on the canvas, but nothing will lead to \(left.count == 1 ? "it" : "them") until you link \(left.count == 1 ? "it" : "them") again. You can undo this."
+        alert.addButton(withTitle: "Delete")
+        alert.addButton(withTitle: "Cancel")
+        return alert.runModal() == .alertFirstButtonReturn
+    }
+
     private func mayStop(_ agents: [Card], doing action: String) -> Bool {
         guard !agents.isEmpty, !TestHarness.isEnabled else { return true }
         let list = Self.namesList(agents.map(\.name))
@@ -1069,6 +1109,22 @@ final class FlowController: ToolHost {
     }
 
     func select(_ new: Selection) {
+        // An earlier version on show is only looked at.
+        if previewVersion != nil, new != .none { return }
+        // An agent waiting on the person is answered in its terminal, so going to it shows the terminal and gives
+        // it the keyboard, rather than opening its settings over the question. This covers every way there: a
+        // click, the needs-you pill, a notification, the run's line of stops.
+        if case .card(let id) = new, isWaitingForAnswer(id) {
+            if selection != .none { selection = .none }
+            // Not pinned: the terminal is open while the agent waits and while the person types in it, and folds
+            // back to the summary once both are over.
+            Task { @MainActor [weak self] in
+                // Once the canvas has drawn the terminal in place.
+                try? await Task.sleep(for: .milliseconds(80))
+                self?.canvas?.focusTerminal(ofCard: id)
+            }
+            return
+        }
         if new != .none { showsFlowSettings = false }
         if selection != new { selection = new }
     }
@@ -1097,6 +1153,8 @@ final class FlowController: ToolHost {
 
     /// Puts each card at its origin plus `offset`. Part of a drag, so it is undone with the drag.
     func moveCards(from origins: [String: CGPoint], by offset: CGSize) {
+        guard previewVersion == nil else { return }
+        lastAuthor = .person
         // The whole group stops at the canvas's edge together, so it keeps its shape.
         guard let left = origins.values.map(\.x).min(), let top = origins.values.map(\.y).min() else { return }
         let dx = max(offset.width, CardView.farLeft - left), dy = max(offset.height, CardView.farLeft - top)
@@ -1301,7 +1359,8 @@ final class FlowController: ToolHost {
 
     func deleteSelection() {
         let doomed = flow.cards.filter { selection.cardIDs.contains($0.id) }
-        guard mayStop(doomed.filter(isBusy), doing: doomed.count > 1 ? "Delete Cards" : "Delete Card") else { return }
+        guard mayStop(doomed.filter(isBusy), doing: doomed.count > 1 ? "Delete Cards" : "Delete Card"),
+              mayLeaveUnreached(Set(doomed.map(\.id))) else { return }
         switch selection {
         case .card(let id): perform("Delete Card") { try $0.removeCard(id) }
         case .link(let id): perform("Delete Link") { try $0.removeLink(id) }
@@ -1336,6 +1395,52 @@ final class FlowController: ToolHost {
         } catch {
             banner = "Couldn't save the flow: \(error.localizedDescription)"
         }
+        // Each save is kept as a version, joined with the last one when it is the same author's and close behind.
+        // A history that can't be written doesn't stop the flow being saved.
+        try? history.record(flow, by: lastAuthor, at: .now)
+        // What comes next is the person's unless the orchestrator or a device says otherwise.
+        lastAuthor = .person
+    }
+
+    // MARK: History
+
+    /// Who made the changes not yet in the history: the person unless the orchestrator or a device made the last one.
+    @ObservationIgnored private var lastAuthor: Author = .person
+
+    /// This flow's saved versions, kept in the app's support folder, not the project, so they never get committed.
+    private var history: FlowHistory {
+        FlowHistory(folder: services.supportDirectory.appendingPathComponent("versions", isDirectory: true)
+            .appendingPathComponent(Data(allowScope.utf8).sha256Hex, isDirectory: true))
+    }
+
+    /// The versions, newest first, as last read for the History list.
+    private(set) var versions: [FlowVersion] = []
+
+    /// An earlier version on show on the canvas, read-only, or nil for the flow as it is.
+    private(set) var previewVersion: FlowVersion?
+
+    /// What the canvas draws: an earlier version while one is on show, otherwise the flow.
+    var displayedFlow: Flow { previewVersion?.flow ?? flow }
+
+    func loadVersions() {
+        versions = history.versions()
+    }
+
+    /// Shows an earlier version on the canvas instead of the flow, until Back to now or Restore.
+    func preview(_ version: FlowVersion) {
+        select(.none)
+        previewVersion = version
+    }
+
+    func endPreview() { previewVersion = nil }
+
+    /// Makes an earlier version the flow again. It can be undone, and the version left behind stays in the history.
+    func restore(_ version: FlowVersion) {
+        saveNow()
+        previewVersion = nil
+        _ = perform("Restore Version") { flow in flow = Self.keepingSessions(version.flow, from: flow) }
+        saveNow()
+        loadVersions()
     }
 
     // MARK: Browsers
@@ -1367,6 +1472,140 @@ final class FlowController: ToolHost {
 
     /// What a card shows: its stand-in while it has one, else its own session.
     func shownSession(forCard id: String) -> TerminalSession { standIns[id] ?? session(forCard: id) }
+
+    /// What an agent card shows: its summary, or its terminal while the agent needs the person, while they type in
+    /// it, or after they opened it from the card.
+    func face(ofCard id: String) -> CardFace {
+        let session = shownSessionIfAny(forCard: id)
+        return CardFace.of(state: session?.state, awaitingAnswer: awaitingAnswer.contains(id),
+                           isFocused: focusedCardID == id, isPinnedOpen: pinnedTerminals.contains(id),
+                           isSlowToStart: session?.isSlowToStart ?? false,
+                           hasBrowser: displayedFlow.card(id)?.browser == true)
+    }
+
+    /// An agent whose terminal is asking the person something: a permission, a question, or whether to trust the folder.
+    func isWaitingForAnswer(_ id: String) -> Bool {
+        guard flow.card(id)?.kind == .agent else { return false }
+        let session = shownSessionIfAny(forCard: id)
+        return session?.state == .needsYou || awaitingAnswer.contains(id) || session?.isSlowToStart == true
+    }
+
+    /// Opens an agent card's terminal on the canvas, or folds it back to its summary.
+    func setTerminalOpen(_ open: Bool, forCard id: String) {
+        if open {
+            pinnedTerminals.insert(id)
+            // The terminal is shown in the card, where its settings would be.
+            if openCardID == id { select(.none) }
+        } else {
+            pinnedTerminals.remove(id)
+            if focusedCardID == id { focusedCardID = nil }
+        }
+    }
+
+    /// The flow as it was before the orchestrator's latest changes, while the person hasn't changed it since. Nil
+    /// when there is nothing of the orchestrator's to mark.
+    private(set) var orchestratorBefore: Flow?
+    @ObservationIgnored private var isUndoingOrchestrator = false
+
+    /// What the orchestrator changed since `orchestratorBefore`. Moving cards about doesn't count.
+    var orchestratorChanges: FlowChanges {
+        orchestratorBefore.map { FlowChanges.between($0, flow, ignoringPlaces: true) } ?? FlowChanges()
+    }
+
+    /// What the orchestrator did to one card, in a word or two for the card, or nil.
+    func orchestratorChange(ofCard id: String) -> String? {
+        let changes = orchestratorChanges
+        return changes.added.contains(id) ? "new" : changes.changed.contains(id) ? "changed" : nil
+    }
+
+    /// Puts one card back as it was before the orchestrator changed it, leaving its other changes.
+    func undoOrchestratorChange(ofCard id: String) {
+        guard let before = orchestratorBefore else { return }
+        let name = flow.card(id)?.name ?? before.card(id)?.name ?? "card"
+        isUndoingOrchestrator = true
+        defer { isUndoingOrchestrator = false }
+        _ = perform("Undo the Orchestrator's Change to \(name)") { flow in
+            flow = Self.keepingSessions(flow.reverting(card: id, to: before), from: flow)
+        }
+        if orchestratorChanges.isEmpty { orchestratorBefore = nil }
+    }
+
+    /// Puts back everything the orchestrator changed since the person last changed the flow.
+    func undoOrchestratorChanges() {
+        guard let before = orchestratorBefore else { return }
+        let changes = orchestratorChanges
+        isUndoingOrchestrator = true
+        defer { isUndoingOrchestrator = false }
+        _ = perform("Undo the Orchestrator's Changes") { flow in
+            var back = flow
+            for id in changes.added.union(changes.changed).union(changes.removed) { back = back.reverting(card: id, to: before) }
+            // Links it changed between cards it didn't touch go back too.
+            for id in changes.links {
+                back.links.removeAll { $0.id == id }
+                if let old = before.links.first(where: { $0.id == id }), back.card(old.from) != nil, back.card(old.to) != nil {
+                    back.links.append(old)
+                }
+            }
+            flow = Self.keepingSessions(back, from: flow)
+        }
+        orchestratorBefore = nil
+    }
+
+    /// Stops marking the orchestrator's changes, keeping them.
+    func keepOrchestratorChanges() { orchestratorBefore = nil }
+
+    /// `flow` with the sessions the app has started since kept, so putting a card back doesn't cut its agent's
+    /// conversation loose.
+    private static func keepingSessions(_ flow: Flow, from now: Flow) -> Flow {
+        var flow = flow
+        flow.orchestratorSessionID = now.orchestratorSessionID
+        for i in flow.cards.indices {
+            if let session = now.card(flow.cards[i].id)?.sessionID { flow.cards[i].sessionID = session }
+        }
+        return flow
+    }
+
+    /// Every card's wiring problem, those about Flow cards included.
+    var allWarnings: [String: String] { warnings.merging(nestingWarnings) { own, _ in own } }
+
+    /// The problem the header names, nearest the top left, and how many there are.
+    var firstProblem: (cardID: String, text: String, count: Int)? {
+        QueenBeeCore.firstProblem(in: flow, warnings: allWarnings)
+    }
+
+    /// How tall the settings open on a card are, on screen, so the canvas can make room for them.
+    var cardPanelHeight: CGFloat = 0
+
+    /// The card whose settings are open on the canvas: the one card selected.
+    var openCardID: String? {
+        if case .card(let id) = selection { return id }
+        return nil
+    }
+
+    /// Where each card is drawn: agents on their summary compact, the card whose settings are open as big as they
+    /// are, and the cards beside them closed up or moved along to suit.
+    var shownLayout: ShownLayout {
+        let flow = displayedFlow
+        var faces: [String: CardFace] = [:]
+        for card in flow.cards where card.kind == .agent { faces[card.id] = face(ofCard: card.id) }
+        let scale = max(zoom, 0.01)
+        let panel = cardPanelHeight > 0
+            ? CGSize(width: InspectorView.width / scale, height: cardPanelHeight / scale) : nil
+        return ShownLayout(flow: flow, faces: faces, open: openCardID, panelSize: panel)
+    }
+
+    /// Puts a new card of `kind` on a link, between the two cards it joins.
+    func insertCard(_ kind: CardKind, onLink id: String) {
+        var made: String?
+        let done = perform("Add \(kind.label)") { flow in
+            let card = Card.make(kind: kind, name: kind.label, x: 0, y: 0)
+            guard flow.insertCard(card, onLink: id) else {
+                throw FlowError.invalid("A \(kind.label) card can't go on a link: it has to take a message in and pass one on.")
+            }
+            made = flow.cards.last?.id
+        }
+        if done, let made { select(.card(made)) }
+    }
 
     /// The same, without making a session for a card that has none yet: for views and reports, which only look.
     func shownSessionIfAny(forCard id: String) -> TerminalSession? { standIns[id] ?? sessions[id] }
@@ -1937,6 +2176,9 @@ final class FlowController: ToolHost {
                note: String? = nil, rehearse: Bool = false, lentCopy: RehearsalState? = nil) async -> RunStart {
         guard let engine = readyEngine() else { return RunStart(began: false, status: services.problem ?? "Claude Code isn't ready yet.") }
         if rehearse, isRunning || isStartingRun { return RunStart(began: false, status: Rehearsal.busyRefusal) }
+        // Run is off while an earlier version is on show, but a schedule, the orchestrator or a device can still start
+        // one: the canvas goes back to the flow that is running.
+        if previewVersion != nil { previewVersion = nil }
         runsStarting += 1
         if rehearse { rehearsalStarting = true }
         var began = false
@@ -3130,6 +3372,9 @@ final class FlowController: ToolHost {
     /// scheduled flow does turns its schedules off.
     private func takeUnseen(_ copy: Flow, from device: String?, undo name: String, key: String?, within window: TimeInterval = 1.5) {
         let old = flow
+        // The orchestrator's changes are marked on the canvas until the person makes one of their own.
+        if device == nil, orchestratorBefore == nil { orchestratorBefore = old }
+        lastAuthor = device.map { .device($0) } ?? .orchestrator
         if device != nil { holdBackAgents(in: copy, newSince: old) }
         flow = copy
         withdrawConsents(changedFrom: old, by: device)

@@ -78,7 +78,7 @@ final class TitleBarView: NSView {
 
 /// A small tinted label in a card's title bar: a state, a count, a check.
 final class BadgeLabel: NSView {
-    enum Tone { case plain, live, pass, fail }
+    enum Tone { case plain, live, pass, fail, accent }
 
     private static let height: CGFloat = 18
     private let label = NSTextField(labelWithString: "")
@@ -105,6 +105,7 @@ final class BadgeLabel: NSView {
         case .live: Theme.Canvas.liveText
         case .pass: Theme.Canvas.passText
         case .fail: Theme.Canvas.failText
+        case .accent: Theme.Canvas.accent
         }
         label.sizeToFit()
         // A pill: round ends, and room either side of the words.
@@ -121,6 +122,7 @@ final class BadgeLabel: NSView {
         case .live: Theme.Canvas.liveTint.cgColor
         case .pass: Theme.Canvas.passTint.cgColor
         case .fail: Theme.Canvas.failTint.cgColor
+        case .accent: Theme.Canvas.accentTint.cgColor
         }
     }
 }
@@ -149,7 +151,12 @@ class CardView: NSView, NSGestureRecognizerDelegate {
     private let iconView = NSImageView()
     private let nameLabel = NSTextField(labelWithString: "")
     private let runBadge = BadgeLabel()
-    private let resizeGrip = ResizeGripView()
+    /// A short bright stretch of outline that travels round a card at work. With Reduce Motion on, the card keeps its
+    /// steady live outline instead.
+    private let sweep = CAShapeLayer()
+    /// "new" or "changed" on a card the orchestrator just added or changed.
+    private let changeBadge = BadgeLabel()
+    let resizeGrip = ResizeGripView()
     /// Covers the card when the canvas is zoomed too far out to read: the name, large, and a
     /// word on what the card is doing. It is also the handle the card is dragged by then.
     private let overview = OverviewView()
@@ -196,7 +203,16 @@ class CardView: NSView, NSGestureRecognizerDelegate {
         nameLabel.textColor = Theme.Canvas.text
         nameLabel.lineBreakMode = .byTruncatingTail
         titleBar.addSubview(nameLabel)
+        sweep.fillColor = nil
+        sweep.lineWidth = DS.Stroke.focus
+        sweep.lineCap = .round
+        sweep.strokeStart = 0
+        sweep.strokeEnd = Theme.Motion.sweepLength
+        sweep.isHidden = true
+        body.layer?.addSublayer(sweep)
         titleBar.addSubview(runBadge)
+        titleBar.addSubview(changeBadge)
+        changeBadge.toolTip = "The orchestrator did this just now. Right-click the card to undo it."
 
         overview.wantsLayer = true
         overview.layer?.opacity = 0
@@ -263,6 +279,9 @@ class CardView: NSView, NSGestureRecognizerDelegate {
         } else {
             runBadge.set("", tone: .plain)
         }
+        changeBadge.set(context.orchestratorChange ?? "", tone: .accent)
+        // The settings take the card's place, so what it usually shows is put away. Its link dots stay.
+        if body.isHidden != context.isOpen { body.isHidden = context.isOpen }
         overviewName.stringValue = new.name
         // A card still called by its kind's name doesn't need telling twice.
         let said = overviewText.caseInsensitiveCompare(new.name) == .orderedSame ? nil : overviewText
@@ -336,7 +355,7 @@ class CardView: NSView, NSGestureRecognizerDelegate {
 
         // Badges sit at the title's right, the run badge outermost; the name takes what is left.
         var right = titleBar.bounds.width - 8
-        for badge in [runBadge] + titleAccessories where !badge.isHidden {
+        for badge in [runBadge, changeBadge] + titleAccessories where !badge.isHidden {
             badge.setFrameOrigin(NSPoint(x: right - badge.frame.width, y: (CanvasGeometry.titleHeight - badge.frame.height) / 2))
             right = badge.frame.minX - 5
         }
@@ -391,6 +410,9 @@ class CardView: NSView, NSGestureRecognizerDelegate {
         }
         if context.isFocused || context.isSelected { return (Theme.Canvas.accent, DS.Stroke.focus) }
         if context.mark.failed { return (Theme.Canvas.fail, DS.Stroke.link) }
+        // A card wired so that a run would get stuck there.
+        if context.warning != nil { return (Theme.Canvas.fail, DS.Stroke.link) }
+        if context.orchestratorChange != nil { return (Theme.Canvas.accent, DS.Stroke.link) }
         if context.isLive { return (Theme.Canvas.live, DS.Stroke.link) }
         return (Theme.Canvas.outline, DS.Stroke.hairline)
     }
@@ -410,7 +432,35 @@ class CardView: NSView, NSGestureRecognizerDelegate {
         let tint = context.mark.failed ? Theme.Canvas.failTint : context.isLive ? Theme.Canvas.liveTint : Theme.Canvas.card
         overview.layer?.ease("backgroundColor", to: tint.cgColor, animated: hasDrawn)
         updateContentLayers()
+        updateSweep()
         hasDrawn = true
+    }
+
+    private func updateSweep() {
+        let shows = context.isLive && !context.isSelected && !context.isFocused && Theme.Motion.isAllowed
+        sweep.isHidden = !shows
+        guard shows, let layer = body.layer else {
+            sweep.removeAnimation(forKey: "sweep")
+            return
+        }
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        sweep.frame = layer.bounds
+        sweep.path = CGPath(roundedRect: layer.bounds.insetBy(dx: 1, dy: 1), cornerWidth: layer.cornerRadius,
+                            cornerHeight: layer.cornerRadius, transform: nil)
+        sweep.strokeColor = Theme.Canvas.live.cgColor
+        CATransaction.commit()
+        guard sweep.animation(forKey: "sweep") == nil else { return }
+        // Both ends travel round together, so the bright stretch keeps its length.
+        let travel = CAAnimationGroup()
+        let start = CABasicAnimation(keyPath: "strokeStart")
+        start.fromValue = 0; start.toValue = 1 - Theme.Motion.sweepLength
+        let end = CABasicAnimation(keyPath: "strokeEnd")
+        end.fromValue = Theme.Motion.sweepLength; end.toValue = 1
+        travel.animations = [start, end]
+        travel.duration = Theme.Motion.sweep
+        travel.repeatCount = .infinity
+        sweep.add(travel, forKey: "sweep")
     }
 
     /// Subclasses colour their own layers here.
@@ -466,6 +516,10 @@ class CardView: NSView, NSGestureRecognizerDelegate {
         let id = card.id
         let several = controller.selection.cardIDs.count > 1
         let menu = NSMenu()
+        if !several, controller.orchestratorChange(ofCard: id) != nil {
+            menu.addItem(menuItem("Undo the Orchestrator's Change") { [weak controller] in controller?.undoOrchestratorChange(ofCard: id) })
+            menu.addItem(.separator())
+        }
         if !several {
             menu.addItem(menuItem("Zoom to Card") { [weak canvas] in canvas?.zoom(toCard: id) })
             if card.kind == .agent {
@@ -642,6 +696,18 @@ struct CardContext: Equatable {
     /// A Start card's schedule is one the person has turned on.
     var isArmed = false
     var mark = RunMark()
+    /// An agent card's face: its summary, or its live terminal.
+    var face: CardFace = .summary
+    /// The card's own size in the flow, which an agent's terminal keeps even while the card is drawn compact.
+    var ownSize: CGSize = .zero
+    /// The agent's latest reply, for its summary.
+    var lastReply: String?
+    /// The person opened the terminal from the card.
+    var isTerminalPinned = false
+    /// "new" or "changed" when the orchestrator just added or changed the card.
+    var orchestratorChange: String?
+    /// The card's settings are open, and drawn in its place: its own title and contents are put away.
+    var isOpen = false
 }
 
 /// A press that begins the instant the button goes down, used to close the hand over something
