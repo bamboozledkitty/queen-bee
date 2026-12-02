@@ -317,6 +317,8 @@ final class AgentCardView: CardView {
         }
         if wasFace != face { needsLayout = true }
         applyFace()
+        // The side that now shows fades in while the card grows or shrinks to suit it.
+        if wasFace != face { (face == .summary ? summary as NSView : terminalHolder).fadeIn() }
         super.update(card: new, context: context)
     }
 

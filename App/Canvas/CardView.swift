@@ -281,7 +281,11 @@ class CardView: NSView, NSGestureRecognizerDelegate {
         }
         changeBadge.set(context.orchestratorChange ?? "", tone: .accent)
         // The settings take the card's place, so what it usually shows is put away. Its link dots stay.
-        if body.isHidden != context.isOpen { body.isHidden = context.isOpen }
+        if body.isHidden != context.isOpen {
+            body.isHidden = context.isOpen
+            // Back from its settings, what the card shows fades in as the card returns to its size.
+            if !context.isOpen { body.fadeIn() }
+        }
         overviewName.stringValue = new.name
         // A card still called by its kind's name doesn't need telling twice.
         let said = overviewText.caseInsensitiveCompare(new.name) == .orderedSame ? nil : overviewText
@@ -785,5 +789,18 @@ final class ResizeGripView: NSView {
 
     override func resetCursorRects() {
         addCursorRect(bounds, cursor: .frameResize(position: .bottomRight, directions: .all))
+    }
+}
+
+extension NSView {
+    /// Fades the view in over the time a card takes to change size, or shows it at once with less motion asked for.
+    func fadeIn() {
+        guard Theme.Motion.isAllowed, window != nil else { return }
+        alphaValue = 0
+        NSAnimationContext.runAnimationGroup { context in
+            context.duration = Theme.Motion.standardDuration
+            context.timingFunction = CAMediaTimingFunction(name: .easeOut)
+            animator().alphaValue = 1
+        }
     }
 }
