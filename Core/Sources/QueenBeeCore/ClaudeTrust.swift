@@ -20,6 +20,20 @@ public enum ClaudeTrust {
         case changed
     }
 
+    /// Whether an answer for `folder` may be saved at all. Never for the home folder, which Claude Code doesn't go by,
+    /// nor for a folder around it: a repository's own settings can name any folder as its main one, and an answer
+    /// about one project must not come to cover everything on the Mac.
+    public static func canCover(_ folder: String, home: String) -> Bool {
+        folder.count > 1 && folder != home && !home.hasPrefix(folder + "/")
+    }
+
+    /// The settings file's contents when an answer could be added to it, or nil when `record` would refuse.
+    public static func usableConfig(at file: URL) -> Data? {
+        guard (try? FileManager.default.attributesOfItem(atPath: file.path))?[.type] as? FileAttributeType == .typeRegular,
+              let config = try? Data(contentsOf: file), marking("/", in: config) != nil else { return nil }
+        return config
+    }
+
     /// Whether Claude Code would start in `folder` without asking. `folder` is the main folder of a repository, or
     /// for a project that isn't in one, the folder itself, as a full path with no links in it.
     ///

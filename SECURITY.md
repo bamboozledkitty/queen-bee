@@ -26,6 +26,7 @@ whatever Claude Code can do under the permission mode its card has, so treat a f
   settings, can run commands without asking, so say yes only to a folder whose source you know. In Queen Bee, only a
   click on your Mac says yes: no device, link, flow file, `qb run` or orchestrator tool can. A flow that isn't on
   screen on your Mac when it opens, and an agent set to work in some other folder, still ask in the terminal.
+  There it is a question like any other a session asks: a device you let control your Mac can type the answer.
 - **Permission modes are limited.** A card can use manual, accept edits, plan or auto. A mode that skips permission
   checks cannot be set from a flow file, the settings panel or the orchestrator's tools.
 - **Script cards run commands with no prompt.** A Script card runs a shell command as you when a run reaches it.

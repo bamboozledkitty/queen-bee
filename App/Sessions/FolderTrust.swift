@@ -22,38 +22,57 @@ enum FolderTrust {
         return true
     }
 
+    struct Outcome: Sendable {
+        /// What went wrong, for the log.
+        var problem: String?
+        /// False when it should be looked into again the next time a flow opens.
+        var isSettled = true
+    }
+
+    /// The folders being asked about now.
+    private static var asking: Set<String> = []
+    static func isAsking(about root: URL) -> Bool { asking.contains(root.standardizedFileURL.path) }
+
     /// Returns once the project's agents can start: at once when Claude Code already trusts the folder, and
-    /// otherwise when the person has answered. What went wrong if a yes couldn't be saved, for the log.
-    static func settle(_ root: URL) async -> String? {
-        guard isOn else { return nil }
+    /// otherwise when the person has answered.
+    static func settle(_ root: URL) async -> Outcome {
+        guard isOn else { return Outcome() }
         // The sessions are given this same home folder, and it is where Claude Code looks.
         let home = real(ProcessInfo.processInfo.environment["HOME"] ?? NSHomeDirectory())
         let file = URL(fileURLWithPath: home).appendingPathComponent(".claude.json")
         let repository = await Git.mainFolder(of: root)
         let folder = real(repository ?? root.path)
-        // Claude Code never saves an answer for the home folder, and with no file it hasn't been set up yet.
-        guard folder != home, let config = try? Data(contentsOf: file) else { return nil }
-        guard !ClaudeTrust.isTrusted(folder, isRepository: repository != nil, home: home, config: config) else { return nil }
+        guard ClaudeTrust.canCover(folder, home: home) else { return Outcome() }
+        // With no file, Claude Code hasn't been set up yet.
+        guard FileManager.default.fileExists(atPath: file.path) else { return Outcome(isSettled: false) }
+        // An answer that couldn't be saved isn't asked for.
+        guard let config = ClaudeTrust.usableConfig(at: file) else {
+            return Outcome(problem: "Claude Code's settings file isn't one Queen Bee can add to, so each agent asks in its own terminal whether to trust \(root.lastPathComponent)")
+        }
+        guard !ClaudeTrust.isTrusted(folder, isRepository: repository != nil, home: home, config: config) else { return Outcome() }
 
         // That question named only the project's folder, so when the answer would cover a whole repository around it,
         // this one is asked too.
         let alreadyAgreed = agreed.remove(root.standardizedFileURL.path) != nil && folder == real(root.path)
         if !alreadyAgreed {
             guard let yes = await ask(root, folder: folder) else {
-                return "Queen Bee had no window to ask in about trusting \(root.lastPathComponent), so each agent asks in its own terminal"
+                return Outcome(problem: "Queen Bee had no window to ask in about trusting \(root.lastPathComponent), so each agent asks in its own terminal", isSettled: false)
             }
-            guard yes else { return nil }
+            guard yes else { return Outcome() }
         }
         do {
             try await ClaudeTrust.record(folder, in: file)
-            return nil
+            return Outcome()
         } catch {
-            return "Your answer about trusting \(root.lastPathComponent) couldn't be saved for Claude Code, so each agent asks in its own terminal"
+            return Outcome(problem: "Your answer about trusting \(root.lastPathComponent) couldn't be saved for Claude Code, so each agent asks in its own terminal", isSettled: false)
         }
     }
 
     /// The person's answer, or nil when there was no window to ask in.
     private static func ask(_ root: URL, folder: String) async -> Bool? {
+        let path = root.standardizedFileURL.path
+        asking.insert(path)
+        defer { asking.remove(path) }
         let alert = NSAlert()
         alert.alertStyle = .warning
         alert.messageText = "Trust the files in “\(root.lastPathComponent)”?"

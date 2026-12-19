@@ -21,17 +21,19 @@ final class ProjectModel {
     var name: String { root.lastPathComponent }
 
     /// The question about trusting the folder, asked once however many of the project's flows open.
-    @ObservationIgnored private var trusting: Task<String?, Never>?
+    @ObservationIgnored private var trusting: Task<FolderTrust.Outcome, Never>?
+    /// True while that question is on screen.
+    var isAskingForTrust: Bool { FolderTrust.isAsking(about: root) }
 
     /// Waits until the person has said whether they trust the folder, if Claude Code doesn't know yet.
     /// What went wrong if a yes couldn't be saved.
     func settleTrust() async -> String? {
         let task = trusting ?? Task { [root] in await FolderTrust.settle(root) }
         trusting = task
-        let problem = await task.value
-        // An answer holds until the app is next opened. Without one, the next flow to open asks again.
-        if problem != nil { trusting = nil }
-        return problem
+        let outcome = await task.value
+        // An answer holds until the app is next opened. Without one, the next flow to open looks again.
+        if !outcome.isSettled { trusting = nil }
+        return outcome.problem
     }
 
     /// The flow with this id, if it is open in the project.

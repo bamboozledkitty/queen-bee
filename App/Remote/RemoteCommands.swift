@@ -141,6 +141,7 @@ enum RemoteCommands {
 
         case .startSession(_, let cardID) where cardID == Remote.orchestratorKey:
             guard services.environment != nil else { return notReady }
+            if controller.asksForTrust { return FlowController.trustFirst }
             // The orchestrator panel's Start, Restart and "Restart to apply" all start it afresh.
             let state = controller.sessions[cardID]?.state ?? .notStarted
             let did = state == .notStarted ? "started the orchestrator"
@@ -153,6 +154,7 @@ enum RemoteCommands {
             guard let card = controller.flow.card(cardID) else { return cardGone }
             guard card.kind == .agent else { return "Only an agent card has a session to start." }
             guard services.environment != nil else { return notReady }
+            if controller.asksForTrust { return FlowController.trustFirst }
             let wasStarted = (controller.sessions[cardID]?.state ?? .notStarted) != .notStarted
             controller.noteFromDevice("\(name) \(wasStarted ? "restarted" : "started") \(called(cardID))'s agent")
             controller.startSession(forCard: cardID)

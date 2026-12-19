@@ -62,6 +62,22 @@ struct ClaudeTrustTests {
         #expect(!trusted("/h/me/p", "not json"))
     }
 
+    @Test func anAnswerNeverCoversTheHomeFolderOrWhatHoldsIt() {
+        for folder in ["/", "/h", "/h/me", ""] { #expect(!ClaudeTrust.canCover(folder, home: "/h/me")) }
+        for folder in ["/h/me/p", "/h/mel", "/opt/work"] { #expect(ClaudeTrust.canCover(folder, home: "/h/me")) }
+    }
+
+    @Test func aFileAnAnswerCantBeAddedToIsKnownBeforeAsking() throws {
+        let file = try scratchFile(#"{"a":1}"#)
+        #expect(ClaudeTrust.usableConfig(at: file) == Data(#"{"a":1}"#.utf8))
+        #expect(ClaudeTrust.usableConfig(at: try scratchFile("not json")) == nil)
+        // Half of a pair, which JavaScript writes for text cut in the middle of an emoji.
+        #expect(ClaudeTrust.usableConfig(at: try scratchFile(#"{"a":"\ud83d"}"#)) == nil)
+        let link = file.deletingLastPathComponent().appendingPathComponent("link.json")
+        try FileManager.default.createSymbolicLink(at: link, withDestinationURL: file)
+        #expect(ClaudeTrust.usableConfig(at: link) == nil)
+    }
+
     @Test func theAnswerIsSavedAndTheFileKeepsItsPermissions() async throws {
         let file = try scratchFile(#"{"keep":1}"#)
         try await ClaudeTrust.record("/p/a", in: file)

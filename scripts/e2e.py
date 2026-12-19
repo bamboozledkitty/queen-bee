@@ -7064,6 +7064,13 @@ def scenario_trust():
                 check(f"{label}: it says when the whole repository is covered", ("part of a repository" in sheet.get("text", "")) == inside_repo, str(sheet))
                 states = {k: v["state"] for k, v in app.state(f["id"])["sessions"].items()}
                 check(f"{label}: no session starts before the answer", all(s == "notStarted" for s in states.values()), str(states))
+                refused = app.op(f["id"], "run", command="hello").get("status", "")
+                check(f"{label}: a run waits for the answer too", "whether you trust" in refused, refused)
+                app.op(f["id"], "restart", card="One")
+                app.op(f["id"], "edit", card="Two", instructions="Reply briefly.")
+                app.op(f["id"], "undo")
+                states = {k: v["state"] for k, v in app.state(f["id"])["sessions"].items()}
+                check(f"{label}: nor does asking for an agent, or an edit, start one", all(s == "notStarted" for s in states.values()), str(states))
                 app.op(f["id"], "sheet", press=press)
 
             def screens():
