@@ -1275,7 +1275,17 @@ final class FlowController: ToolHost {
     func paste(at point: CGPoint? = nil) {
         guard let data = NSPasteboard.general.data(forType: Self.fragmentType),
               let fragment = try? JSONDecoder().decode(FlowFragment.self, from: data), !fragment.cards.isEmpty else { return }
-        let offset = Self.pasteOffset(of: fragment, at: point)
+        var offset = Self.pasteOffset(of: fragment, at: point)
+        if let point, let lead = fragment.cards.min(by: { ($0.x, $0.y) < ($1.x, $1.y) }) {
+            // Told apart from the cards they were copied from, which may still be here.
+            let copies = fragment.cards.map { card in
+                var card = card
+                card.id = "pasted " + card.id
+                return card
+            }
+            let at = CGPoint(x: point.x, y: lead.y + offset.dy)
+            offset.dx = travel(ofNew: copies, lead: "pasted " + lead.id, drawnAt: at).width
+        }
         var made: [Card] = []
         perform("Paste") { made = $0.insert(fragment, dx: offset.dx, dy: offset.dy) }
         if !made.isEmpty { selection = .of(Set(made.map(\.id))) }
@@ -1308,15 +1318,18 @@ final class FlowController: ToolHost {
 
     private func placeCard(_ kind: CardKind, at point: CGPoint?, role: AgentRole?) {
         var made: Card?
-        let size = Card.make(kind: kind, name: "x", x: 0, y: 0)
+        let new = Card.make(kind: kind, name: "x", x: 0, y: 0)
+        // A new agent is drawn compact, on its summary.
+        let size = kind == .agent ? ShownLayout.compactAgent : CGSize(width: new.width, height: new.height)
         var spot: CGRect
         if let point {
-            spot = CGRect(origin: Self.dropSpot(for: kind, at: point), size: CGSize(width: size.width, height: size.height))
+            // The middle of its title bar lands at the point, as it is drawn.
+            spot = CGRect(x: max(20, point.x - size.width / 2), y: max(20, point.y - CanvasGeometry.titleHeight / 2), width: size.width, height: size.height)
         } else {
             let center = canvas?.visibleCenter ?? CGPoint(x: 400, y: 300)
             spot = CGRect(x: max(20, center.x - size.width / 2), y: max(20, center.y - size.height / 2),
                           width: size.width, height: size.height)
-            let taken = flow.cards.map(CanvasGeometry.frame(of:))
+            let taken = shownLayout(open: nil).frames.values
             var tries = 0
             while tries < 30, taken.contains(where: { $0.insetBy(dx: -16, dy: -16).intersects(spot) }) {
                 spot.origin.x += 48
@@ -1324,6 +1337,8 @@ final class FlowController: ToolHost {
                 tries += 1
             }
         }
+        let go = travel(ofNew: [new], lead: new.id, drawnAt: spot.origin)
+        spot.origin = CGPoint(x: max(20, go.width), y: max(20, go.height))
         perform("Add \(role?.name ?? kind.label)") {
             if let role {
                 made = try Self.addAgent(from: role, to: &$0, x: spot.minX, y: spot.minY)
@@ -1584,14 +1599,22 @@ final class FlowController: ToolHost {
 
     /// Where each card is drawn: agents on their summary compact, the card whose settings are open as big as they
     /// are, and the cards beside them closed up or moved along to suit.
-    var shownLayout: ShownLayout {
+    var shownLayout: ShownLayout { shownLayout(open: openCardID) }
+
+    private func shownLayout(open: String?) -> ShownLayout {
         let flow = displayedFlow
         var faces: [String: CardFace] = [:]
         for card in flow.cards where card.kind == .agent { faces[card.id] = face(ofCard: card.id) }
         let scale = max(zoom, 0.01)
         let panel = cardPanelHeight > 0
             ? CGSize(width: InspectorView.width / scale, height: cardPanelHeight / scale) : nil
-        return ShownLayout(flow: flow, faces: faces, open: openCardID, panelSize: panel)
+        return ShownLayout(flow: flow, faces: faces, open: open, panelSize: panel)
+    }
+
+    /// How far new cards go in the flow for `lead` to be drawn at a point. They are what is selected once they are
+    /// in, so the settings open now will have closed.
+    private func travel(ofNew cards: [Card], lead: String, drawnAt point: CGPoint) -> CGSize {
+        shownLayout(open: nil).travel(of: cards, lead: lead, drawnAt: point, in: flow)
     }
 
     /// Puts a new card of `kind` on a link, between the two cards it joins.

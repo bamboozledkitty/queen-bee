@@ -82,13 +82,6 @@ import Testing
         #expect(layout.shifts[check.id] == Double(ShownLayout.compactAgent.width) - agent.width)
     }
 
-    @Test func storedTakesTheMoveOff() {
-        let (f, _, _, check, _) = flow()
-        let layout = ShownLayout(flow: f, faces: [:])
-        let back = layout.stored(x: x(layout, check) + 10, y: 0, of: check.id)
-        #expect(back.x == check.x + 10)
-    }
-
     @Test func applyKeepsIdsLinksAndSettings() {
         var (f, _, agent, check, _) = flow()
         f.links = [Link(from: agent.id, to: check.id)]
@@ -97,5 +90,57 @@ import Testing
         #expect(shown.links == f.links)
         #expect(shown.card(agent.id)?.width == Double(ShownLayout.compactAgent.width))
         #expect(shown.card(agent.id)?.instructions == agent.instructions)
+    }
+
+    // MARK: Putting a card where it is drawn
+
+    @Test func aCardIsPutWhereItIsDrawnBesideACompactAgent() {
+        let agent = Card.make(kind: .agent, name: "A", x: 100, y: 100)
+        let new = Card.make(kind: .end, name: "New", x: 0, y: 0)
+        let flow = Flow(name: "F", cards: [agent])
+        let layout = ShownLayout(flow: flow, faces: [:])
+        for (x, y) in [(350.0, 120.0), (600, 120), (2000, 120), (350, 900), (20, 120)] {
+            let go = layout.travel(of: [new], lead: new.id, drawnAt: CGPoint(x: x, y: y), in: flow)
+            var placed = new
+            placed.x += go.width
+            placed.y += go.height
+            let drawn = ShownLayout(flow: Flow(name: "F", cards: [agent, placed]), faces: [:]).frames[new.id]
+            #expect(drawn?.origin == CGPoint(x: x, y: y), "asked for \(x), \(y)")
+        }
+    }
+
+    @Test func aCardDraggedOffAnAgentsRowsStaysUnderThePointer() {
+        let agent = Card.make(kind: .agent, name: "A", x: 100, y: 100)
+        let card = Card.make(kind: .end, name: "B", x: 100 + agent.width + 60, y: 100)
+        var flow = Flow(name: "F", cards: [agent, card])
+        var layout = ShownLayout(flow: flow, faces: [:])
+        let drawnX = layout.frames[card.id]!.minX
+        #expect(Double(drawnX) != card.x)
+        for y in stride(from: 100.0, through: 900, by: 50) {
+            let go = layout.travel(of: [card], lead: card.id, drawnAt: CGPoint(x: drawnX, y: y), in: flow)
+            flow.cards[1].x = card.x + go.width
+            flow.cards[1].y = card.y + go.height
+            layout = ShownLayout(flow: flow, faces: [:])
+            #expect(layout.frames[card.id]?.origin == CGPoint(x: drawnX, y: y))
+        }
+    }
+
+    @Test func cardsDraggedTogetherKeepTheirPlacesBesideTheOneHeld() {
+        let agent = Card.make(kind: .agent, name: "A", x: 100, y: 100)
+        let held = Card.make(kind: .end, name: "B", x: 700, y: 100), other = Card.make(kind: .end, name: "C", x: 700, y: 900)
+        let flow = Flow(name: "F", cards: [agent, held, other])
+        let layout = ShownLayout(flow: flow, faces: [:])
+        let at = CGPoint(x: layout.frames[held.id]!.minX + 30, y: 120)
+        #expect(layout.travel(of: [held, other], lead: held.id, drawnAt: at, in: flow) == CGSize(width: 30, height: 20))
+    }
+
+    @Test func aPlaceNothingCanBeDrawnAtGivesTheNearest() {
+        // Beside settings wider than the card they opened in, a card is kept clear of them.
+        let start = Card.make(kind: .start, name: "S", x: 100, y: 100)
+        let card = Card.make(kind: .end, name: "E", x: 900, y: 100)
+        let flow = Flow(name: "F", cards: [start, card])
+        let layout = ShownLayout(flow: flow, faces: [:], open: start.id, panelSize: CGSize(width: 600, height: 400))
+        let go = layout.travel(of: [card], lead: card.id, drawnAt: CGPoint(x: 400, y: 100), in: flow)
+        #expect(go.width.isFinite && abs(go.width) < 2000 && go.height == 0)
     }
 }

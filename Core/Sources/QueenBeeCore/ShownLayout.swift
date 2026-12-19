@@ -17,6 +17,8 @@ public struct ShownLayout: Equatable, Sendable {
     public let frames: [String: CGRect]
     /// How far each card was moved along its row, right or left, by card id. Cards that didn't move aren't listed.
     public let shifts: [String: Double]
+    /// What it was worked out from besides the flow, to work out where a card would be drawn somewhere else.
+    private let faces: [String: CardFace], open: String?, panelSize: CGSize?
 
     /// - Parameters:
     ///   - faces: the face of each agent card, by id. An agent missing from it shows its summary.
@@ -59,6 +61,7 @@ public struct ShownLayout: Equatable, Sendable {
             let size = shownSize[card.id] ?? CGSize(width: card.width, height: card.height)
             frames[card.id] = CGRect(x: card.x + shift, y: card.y, width: size.width, height: size.height)
         }
+        (self.faces, self.open, self.panelSize) = (faces, open, panelSize)
         self.frames = frames
         self.shifts = shifts
     }
@@ -76,8 +79,44 @@ public struct ShownLayout: Equatable, Sendable {
         return shown
     }
 
-    /// Where a card drawn at `x`, `y` sits in the flow: the drawing's move taken off.
-    public func stored(x: Double, y: Double, of cardID: String) -> (x: Double, y: Double) {
-        (x - (shifts[cardID] ?? 0), y)
+    /// How far `moving` has to go in the flow for its card `lead` to be drawn at `point`. The rest keep their places
+    /// beside it. The cards may be new to `flow`, as one being added is, or in it already, as ones being dragged are.
+    ///
+    /// A card's place decides which cards move it along, so no one shift is right everywhere. Each shift that the
+    /// cards around could give it is tried. Where nothing is drawn, as beside a card that grew, the nearest place is used.
+    public func travel(of moving: [Card], lead: String, drawnAt point: CGPoint, in flow: Flow) -> CGSize {
+        guard let start = moving.first(where: { $0.id == lead }) else { return .zero }
+        let ids = Set(moving.map(\.id))
+        let still = flow.cards.filter { !ids.contains($0.id) }
+        let dy = Double(point.y) - start.y, straight = Double(point.x) - start.x
+        func layout(_ dx: Double) -> ShownLayout {
+            var placed = flow
+            placed.cards = still + moving.map { card in
+                var card = card
+                card.x += dx
+                card.y += dy
+                return card
+            }
+            return ShownLayout(flow: placed, faces: faces, open: open, panelSize: panelSize)
+        }
+        var best = (dx: straight, miss: Double.infinity)
+        /// Tries a place. True when the card is drawn where it was asked for.
+        func lands(_ dx: Double) -> Bool {
+            let drawn = layout(dx).frames[lead].map { Double($0.minX) } ?? start.x + dx
+            let miss = drawn - Double(point.x)
+            if abs(miss) < abs(best.miss) { best = (dx, miss) }
+            return abs(miss) < 0.01
+        }
+        if lands(straight) { return CGSize(width: straight, height: dy) }
+        let near = layout(straight)
+        let given = (still + moving).filter { $0.id != lead }.compactMap { card in
+            near.frames[card.id].map { Double($0.maxX) - (card.x + (ids.contains(card.id) ? straight : 0) + card.width) }
+        }
+        for shift in Set(given).sorted(by: { (abs($0), $0) < (abs($1), $1) }) where lands(straight - shift) { break }
+        // Once more from the nearest, which settles a card kept the gap away from one that grew.
+        if abs(best.miss) >= 0.01, best.miss.isFinite { _ = lands(best.dx - best.miss) }
+        return CGSize(width: best.dx, height: dy)
     }
+
+    public static func == (a: ShownLayout, b: ShownLayout) -> Bool { a.frames == b.frames && a.shifts == b.shifts }
 }
