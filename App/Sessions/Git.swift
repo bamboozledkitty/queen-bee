@@ -46,6 +46,17 @@ nonisolated enum Git {
         }
     }
 
+    /// The main folder of the repository `root` is in, which for a worktree is the folder it was made from. Nil when
+    /// `root` isn't in a repository.
+    nonisolated static func mainFolder(of root: URL) async -> String? {
+        let top = await run(["rev-parse", "--path-format=absolute", "--show-toplevel"], in: root)
+        guard top.ok, !top.output.isEmpty else { return nil }
+        let shared = await run(["rev-parse", "--path-format=absolute", "--git-common-dir"], in: root)
+        // A submodule's files are kept inside the outer repository's .git, and it is a repository of its own.
+        guard shared.ok, (shared.output as NSString).lastPathComponent == ".git" else { return top.output }
+        return (shared.output as NSString).deletingLastPathComponent
+    }
+
     /// The repository at `root`, or nil when the project folder isn't in one.
     nonisolated static func info(at root: URL) async -> Info? {
         guard await run(["rev-parse", "--is-inside-work-tree"], in: root).output == "true" else { return nil }

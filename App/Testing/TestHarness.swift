@@ -160,6 +160,17 @@ enum TestHarness {
             // Choosing the flow already chosen changes nothing, so one that was closed while on screen is opened here.
             controller.open()
             return [:]
+        case "sheet":
+            // The question hanging from a window, if there is one, and with `press`, a press of the button with that title.
+            guard let sheet = NSApp.windows.lazy.compactMap(\.attachedSheet).first, let content = sheet.contentView else { return ["buttons": []] }
+            func inside(_ view: NSView) -> [NSView] { [view] + view.subviews.flatMap(inside) }
+            let buttons = inside(content).compactMap { $0 as? NSButton }.filter { !$0.title.isEmpty && !$0.isHidden }
+            if let title = payload["press"]?.stringValue {
+                guard let button = buttons.first(where: { $0.title == title }) else { return ["error": "no such button"] }
+                button.performClick(nil)
+            }
+            return ["buttons": .array(buttons.map { .string($0.title) }),
+                    "text": .string(inside(content).compactMap { ($0 as? NSTextField)?.stringValue }.joined(separator: "\n"))]
         case "close":
             controller.shutDown()
             return [:]
