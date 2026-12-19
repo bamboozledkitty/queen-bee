@@ -9,8 +9,9 @@ Claude Code sessions on Haiku, and checks what the app did.
     ./scripts/e2e.py guard loop                        # some of them
 
 Scenarios: guard, settings, remote, scroll, pan, fanout, switch, loop, exit, apifail, errors, ask, gates, unasked, subflow, timed, features, deep, browser,
-nobrowser, noclaude, trust, unlist, filekeys.
-`trust` uses a home folder of its own with nobody signed in, so it uses nobody's account.
+nobrowser, noclaude, trust, places, unlist, filekeys.
+`trust` and `places` use a home folder of their own with nobody signed in, so they use nobody's account.
+`faces` is run only when named: it clicks an agent card's Terminal button and opens its settings in the card.
 `mirror` is run only when named: it checks the copy of a terminal that a paired device is sent.
 `mobile` is run only when named: it runs the iPad app in the iOS Simulator against the test copy. Build it
 first with ./scripts/build-mobile.sh. Its screenshots go to the folder named by QB_E2E_SHOTS, or a new one.
@@ -4832,6 +4833,33 @@ def scenario_scroll(app):
     check("zoom changes the canvas's magnification", abs(m0 - 1.0) < 0.01 and abs(m1 - 0.5) < 0.01, f"{m0} -> {m1}")
 
 
+def scenario_faces(app):
+    print("faces: an agent card shows its summary, and its Terminal button opens its terminal", flush=True)
+    fid = GUARD["id"]
+    app.open_flow(GUARD)
+    app.op(fid, "zoom", to=1.0)
+    app.op(fid, "focus")
+    app.op(fid, "pick")
+    time.sleep(0.6)
+    face = lambda: app.state(fid)["sessions"]["Alice"]["face"]
+    check("an idle agent shows its summary", face() == "summary", face())
+    # The Terminal button sits at the summary's bottom right, above the Error row.
+    hit = app.op(fid, "clickInCard", card="Alice", dx=-44, dy=-36)
+    time.sleep(0.6)
+    check("pressing Terminal on the summary opens the terminal", face() == "terminal", f"{face()} hit={hit}")
+    app.op(fid, "focus")
+    app.op(fid, "pick", card="Alice")
+    time.sleep(0.8)
+    s = app.state(fid)
+    check("clicking an agent's title opens its settings in the card", s["selected"] == ["Alice"], str(s["selected"]))
+    # The terminal button in the settings' header, left of the close button.
+    hit = app.op(fid, "clickInCard", card="Alice", dx=-64, dy=18)
+    time.sleep(0.8)
+    s = app.state(fid)
+    check("the settings' terminal button puts them away and shows the terminal",
+          s["selected"] == [] and face() == "terminal", f"{s['selected']} {face()} hit={hit}")
+
+
 def cpu_seconds(pid):
     """The processor time a process has used so far."""
     out = subprocess.run(["ps", "-o", "time=", "-p", str(pid)], capture_output=True, text=True).stdout.strip()
@@ -7019,20 +7047,68 @@ def scenario_noclaude(project):
         app.quit()
 
 
+def empty_home():
+    """A home folder of its own, so the person's own Claude Code settings are never read or changed, and nobody is signed in."""
+    claude = os.path.realpath(shutil.which("claude") or os.path.expanduser("~/.local/bin/claude"))
+    home = os.path.realpath(tempfile.mkdtemp(prefix="qb-home-"))
+    atexit.register(shutil.rmtree, home, ignore_errors=True)
+    os.makedirs(os.path.join(home, ".local/bin"))
+    os.symlink(claude, os.path.join(home, ".local/bin/claude"))
+    settings = os.path.join(home, ".claude.json")
+    with open(settings, "w") as f:
+        json.dump({"hasCompletedOnboarding": True, "theme": "dark", "projects": {"/kept": {"hasTrustDialogAccepted": True}}}, f)
+    return home, settings
+
+
+def scenario_places():
+    print("places: cards are drawn where they are put, and History joins what was done together", flush=True)
+    home, _ = empty_home()
+    project = os.path.join(home, "work")
+    f = flow("Places", [card("agent", "Agent", 100, 100), card("end", "Beside", 640, 100)], [])
+    f["workplace"] = {"kind": "folder"}
+    write(project, 0, f)
+    # The question about trusting the folder is left unanswered, so no session ever starts.
+    app = App(project, support=SUPPORT + "-pl", env={"HOME": home, "CFFIXED_USER_HOME": home, "QB_ASK_TRUST": "1"})
+    try:
+        def cards():
+            return app.state(f["id"])["canvas"]["cards"]
+
+        def near(a, b):
+            return abs(a - b) <= 12
+
+        deadline = time.time() + 30
+        while time.time() < deadline and not app.op(f["id"], "sheet").get("buttons"):
+            time.sleep(0.3)
+        before = cards()["Beside"]
+        check("a card beside an agent on its summary is drawn closed up to it", before["x"] < 600, str(before))
+        app.op(f["id"], "drag", card="Beside", dx=0, dy=700, onCanvas=True)
+        after = cards()["Beside"]
+        check("dragged down past the agent, it stays under the pointer", near(after["x"], before["x"]) and near(after["y"], 800), f"{before} {after}")
+        app.op(f["id"], "drag", card="Beside", dx=0, dy=-700, onCanvas=True)
+        back = cards()["Beside"]
+        check("and so it does dragged back up beside it", near(back["x"], before["x"]) and near(back["y"], 100), f"{before} {back}")
+        # One card opens its settings, and is moved while the cards are still gliding to suit.
+        app.op(f["id"], "pick", card="Agent")
+        app.op(f["id"], "drag", card="Agent", dx=0, dy=24)
+        time.sleep(1.5)
+        check("cards stopped part-way through moving end where they belong", all(c["isThere"] for c in cards().values()), str(cards()))
+        for _ in range(4):
+            app.op(f["id"], "drag", card="Beside", dx=24, dy=0)
+            time.sleep(0.7)
+        versions = app.op(f["id"], "history").get("versions", [])
+        check("edits made close together are one version in History", len(versions) == 2, str(versions)[:600])
+    except Exception as e:
+        check("places ran to the end", False, f"{type(e).__name__}: {e}"[:500])
+    finally:
+        app.quit()
+
+
 def scenario_trust():
     print("trust: a new project's folder is asked about once, and Claude Code is told", flush=True)
-    claude = os.path.realpath(shutil.which("claude") or os.path.expanduser("~/.local/bin/claude"))
     asking = re.compile(r"yes, ?i ?trust", re.I)
 
     def one(label, suffix, press, inside_repo, agreed=False):
-        # A home folder of its own, so the person's own Claude Code settings are never read or changed, and nobody is signed in.
-        home = os.path.realpath(tempfile.mkdtemp(prefix="qb-trust-"))
-        atexit.register(shutil.rmtree, home, ignore_errors=True)
-        os.makedirs(os.path.join(home, ".local/bin"))
-        os.symlink(claude, os.path.join(home, ".local/bin/claude"))
-        settings = os.path.join(home, ".claude.json")
-        with open(settings, "w") as f:
-            json.dump({"hasCompletedOnboarding": True, "theme": "dark", "projects": {"/kept": {"hasTrustDialogAccepted": True}}}, f)
+        home, settings = empty_home()
         top = project = os.path.join(home, "work")
         os.makedirs(top)
         if inside_repo:
@@ -7128,7 +7204,7 @@ def scenario_filekeys(project):
 
 
 def main():
-    wanted = sys.argv[1:] or ["guard", "settings", "remote", "scroll", "pan", "fanout", "switch", "loop", "exit", "apifail", "errors", "ask", "gates", "unasked", "subflow", "timed", "features", "deep", "browser", "nobrowser", "noclaude", "trust", "unlist", "filekeys"]
+    wanted = sys.argv[1:] or ["guard", "settings", "remote", "scroll", "pan", "fanout", "switch", "loop", "exit", "apifail", "errors", "ask", "gates", "unasked", "subflow", "timed", "features", "deep", "browser", "nobrowser", "noclaude", "trust", "places", "unlist", "filekeys"]
     if not os.path.exists(APP):
         sys.exit("Build the app first: ./scripts/build.sh")
     sweep()
@@ -7142,7 +7218,7 @@ def main():
     print(f"project: {project}", flush=True)
 
     wanted = [w.replace("-", "_") if w in ("browser-remote", "browser-mobile") else w for w in wanted]
-    in_app = [w for w in wanted if w not in ("noclaude", "trust", "unlist", "nobrowser", "filekeys", "terminals", "panels", "controls", "typing", "editing", "settings-edit", "parity",
+    in_app = [w for w in wanted if w not in ("noclaude", "trust", "places", "unlist", "nobrowser", "filekeys", "terminals", "panels", "controls", "typing", "editing", "settings-edit", "parity",
                                              "browser-canned")]
     if in_app:
         app = App(project)
@@ -7154,7 +7230,7 @@ def main():
                     check(f"{name} ran to the end", False, f"{type(e).__name__}: {e}"[:500])
                 if name == "deep":
                     continue
-                flow_id = (GUARD if name in ("scroll", "settings", "remote", "mirror", "mobile")
+                flow_id = (GUARD if name in ("scroll", "faces", "settings", "remote", "mirror", "mobile")
                            else BROWSER if name.startswith("browser") else FLOWS[name])["id"]
                 if name == "subflow":
                     app.op(INNER["id"], "close")
@@ -7219,6 +7295,8 @@ def main():
             scenario_trust()
         except Exception as e:
             check("trust ran to the end", False, f"{type(e).__name__}: {e}"[:500])
+    if "places" in wanted:
+        scenario_places()
     if "unlist" in wanted:
         try:
             scenario_unlist(project)
