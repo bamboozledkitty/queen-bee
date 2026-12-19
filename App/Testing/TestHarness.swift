@@ -355,6 +355,11 @@ enum TestHarness {
         case "focus":
             controller.canvas?.testFocus(cardID: cardID)
             return [:]
+        case "showTerminal":
+            // An agent card's Terminal button, or its Summary one with `on` false.
+            guard let cardID else { return ["error": "showTerminal needs card"] }
+            controller.setTerminalOpen(payload["on"]?.boolValue ?? true, forCard: cardID)
+            return [:]
         case "clickInCard":
             // A real click at a spot on a card as drawn, measured from its top left, or from its right or bottom
             // edge when negative. Says what was under the pointer.
