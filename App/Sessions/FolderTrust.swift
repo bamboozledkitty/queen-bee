@@ -80,6 +80,8 @@ enum FolderTrust {
         alert.informativeText = "Claude Code needs to know before its agents work here. Files in a folder you trust can run commands on your Mac without asking, so only say yes if you know where this folder came from.\(wider)\n\nIf you choose Not Now, each agent asks in its own terminal."
         alert.addButton(withTitle: "Not Now")
         alert.addButton(withTitle: "Trust This Project")
+        // Left as it is, macOS won't quit the app while the question is up.
+        alert.window.preventsApplicationTerminationWhenModal = false
         // At launch the flow opens before its window does. The question always hangs from the window, so nothing else
         // in the app is held up by it; with no window to ask in, the terminals ask.
         for _ in 0..<100 {

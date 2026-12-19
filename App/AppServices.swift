@@ -235,6 +235,8 @@ final class AppServices {
             + (instructions.count > 1_500 ? "…" : "")
         alert.addButton(withTitle: "Use It")
         alert.addButton(withTitle: "Cancel")
+        // Left as it is, macOS won't quit the app while the question is up.
+        alert.window.preventsApplicationTerminationWhenModal = false
         if let window = NSApp.keyWindow ?? NSApp.mainWindow, window.isVisible, window.attachedSheet == nil {
             alert.beginSheetModal(for: window) { answer($0 == .alertFirstButtonReturn) }
         } else {

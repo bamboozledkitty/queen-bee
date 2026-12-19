@@ -2049,7 +2049,10 @@ final class FlowController: ToolHost {
             Notifier.post(title: "\(key != who ? "Rehearsal: " : "")\(name) needs you", body: "In \(flow.name). It is waiting for your answer or your go-ahead.",
                           flowID: flow.id, cardID: who)
         }
-        if event == "Stop", let reply = payload["last_assistant_message"]?.stringValue { session.lastReply = reply }
+        if event == "Stop", who == Self.orchestratorKey || !forRun {
+            let given = payload["last_assistant_message"]?.stringValue ?? ""
+            if !given.isEmpty { session.lastReply = given } else { Task { session.lastReply = await Self.reply(given, of: session) } }
+        }
         if event == "Stop" || event == "StopFailure" {
             // The turn's cost reaches the transcript a moment after the hook fires.
             Task {
@@ -2075,14 +2078,30 @@ final class FlowController: ToolHost {
                 turnNotHandedOff.insert(who)
             }
         case "Stop":
-            let reply = payload["last_assistant_message"]?.stringValue ?? ""
-            session.lastReply = reply
-            routeIfPluginIsSilent(who, reply: reply)
+            let given = payload["last_assistant_message"]?.stringValue ?? ""
+            if !given.isEmpty { session.lastReply = given }
+            Task {
+                let reply = await Self.reply(given, of: session)
+                if given.isEmpty { session.lastReply = reply }
+                routeIfPluginIsSilent(who, reply: reply)
+            }
         case "StopFailure":
             agentStopped(who, reason: "its turn ended with an API error", wholeSession: false)
         default:
             break
         }
+    }
+
+    /// The reply a finished turn gave. Claude Code says it was empty when the message ended in thinking, so an empty
+    /// one is looked up in the transcript, which may be written a moment later.
+    private static func reply(_ given: String, of session: TerminalSession?) async -> String {
+        guard given.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, let id = session?.claudeSessionID else { return given }
+        for attempt in 0..<5 {
+            if attempt > 0 { try? await Task.sleep(for: .milliseconds(100)) }
+            let found = await Task.detached { Transcripts.lastReply(ofSession: id) }.value
+            if let found, !found.isEmpty { return found }
+        }
+        return given
     }
 
     /// The plugin normally reports a finished turn within milliseconds. If it hasn't after a
@@ -2109,11 +2128,15 @@ final class FlowController: ToolHost {
         guard isStandIn == (rehearsal != nil) else { return [] }
         guard who != Self.orchestratorKey, flow.card(who) != nil else { return [] }
         pluginSpoke.insert(who)
-        (isStandIn ? standIns[who] : sessions[who])?.lastReply = answer
+        let session = isStandIn ? standIns[who] : sessions[who]
+        session?.lastReply = answer
         guard let engine = readyEngine() else { return [] }
-        // Each turn is routed once, so what is known of the run it worked for goes with it.
+        // Each turn is routed once, so what is known of the run it worked for goes with it. Taken before the reply is
+        // looked up, since another turn may begin meanwhile.
         let forRun = turnRun.removeValue(forKey: who)
         let byHandOff = turnNotHandedOff.remove(who) == nil
+        let answer = await Self.reply(answer, of: session)
+        session?.lastReply = answer
         return absorb(await engine.agentReplied(flow: flow, cardID: who, text: answer, waitingOnAnswer: asked, forRun: forRun,
                                                 byHandOff: byHandOff), sender: who)
     }

@@ -23,7 +23,7 @@ private struct StartPrompt: View {
                         .foregroundStyle(Palette.textMuted.color)
                         .fixedSize(horizontal: false, vertical: true)
                     Spacer(minLength: DS.Space.s)
-                    Button(title, action: action).buttonStyle(.ds(.secondary))
+                    CanvasButton(title, id: "start", kind: .secondary, action: action)
                 }
                 .padding(.horizontal, DS.Space.m)
                 .padding(.vertical, DS.Space.xs)
@@ -31,7 +31,7 @@ private struct StartPrompt: View {
                 .background(Palette.raised.color, in: shape)
                 .overlay(shape.strokeBorder(Palette.hairlineStrong.color, lineWidth: DS.Stroke.hairline))
             } else {
-                Button(title, action: action).buttonStyle(.ds(.secondary))
+                CanvasButton(title, id: "start", kind: .secondary, action: action)
             }
         }
     }
@@ -88,10 +88,10 @@ private struct AgentSummary: View {
                         .foregroundStyle(Palette.liveText.color)
                         .lineLimit(1)
                     Spacer(minLength: 0)
-                    Button("Restart", action: onRestart).buttonStyle(.ds(.secondary))
+                    CanvasButton("Restart", id: "restart", kind: .secondary, action: onRestart)
                 } else if let startTitle {
                     Spacer(minLength: 0)
-                    Button(startTitle, action: onStart).buttonStyle(.ds(.secondary))
+                    CanvasButton(startTitle, id: "start", kind: .secondary, action: onStart)
                 } else {
                     Text(reply.map { "“\($0.replacingOccurrences(of: "\n", with: " "))”" } ?? "")
                         .textRole(.caption)
@@ -101,10 +101,9 @@ private struct AgentSummary: View {
                         .truncationMode(.tail)
                     Spacer(minLength: 0)
                 }
-                Button(action: onTerminal) {
+                CanvasButton(id: "terminal", kind: .ghost, action: onTerminal) {
                     Label("Terminal", systemImage: "terminal")
                 }
-                .buttonStyle(.ds(.ghost))
                 .help("Open this agent's terminal on the canvas")
             }
         }
@@ -133,8 +132,7 @@ private struct TerminalStrip: View {
             }
             Spacer(minLength: 0)
             if canFold {
-                Button("Summary", action: onSummary)
-                    .buttonStyle(.ds(.ghost))
+                CanvasButton("Summary", id: "summary", kind: .ghost, action: onSummary)
                     .help("Fold this card back to its summary. The agent keeps going.")
             }
         }
@@ -151,7 +149,7 @@ final class AgentCardView: CardView {
     private let restartBadge = BadgeLabel()
     /// What the session cost in the run on show.
     private let costBadge = BadgeLabel()
-    private let startButton = NSHostingView(rootView: StartPrompt(title: "Start agent", note: nil, width: 0, action: {}))
+    private let startButton = CanvasHostingView(rootView: StartPrompt(title: "Start agent", note: nil, width: 0, action: {}))
     private var startTitle = "Start agent"
     private let terminalHolder = FlippedView()
     private weak var terminal: NSView?
@@ -166,10 +164,10 @@ final class AgentCardView: CardView {
     /// The Error output's row at the card's foot, below the terminal.
     private let errorRow = PortRowView()
     /// The card's usual face, in place of the terminal.
-    private let summary = NSHostingView(rootView: AgentSummary(instructions: "", needsRestart: false, isStandIn: false,
+    private let summary = CanvasHostingView(rootView: AgentSummary(instructions: "", needsRestart: false, isStandIn: false,
                                                                onTerminal: {}, onRestart: {}, onStart: {}))
     /// Above an open terminal: why it is open and the way back to the summary.
-    private let terminalStrip = NSHostingView(rootView: TerminalStrip(reason: nil, onSummary: {}))
+    private let terminalStrip = CanvasHostingView(rootView: TerminalStrip(reason: nil, onSummary: {}))
     private var face: CardFace = .summary
     /// The card's own size, which the terminal keeps while the card is drawn compact.
     private var ownSize: CGSize = .zero

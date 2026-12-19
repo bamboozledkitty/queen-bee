@@ -3,7 +3,8 @@
 
 Launches a separate test copy of Queen Bee (`--testing`, its own support folder, so a copy
 you have open is left alone), opens a scratch project with one flow per scenario, runs real
-Claude Code sessions on Haiku, and checks what the app did.
+Claude Code sessions on Haiku, and checks what the app did. One agent, in `features`, has to be on Sonnet: set
+QB_E2E_HAIKU_ONLY=1 to leave its check out.
 
     ./scripts/build.sh && ./scripts/e2e.py            # every scenario
     ./scripts/e2e.py guard loop                        # some of them
@@ -135,7 +136,9 @@ class App:
         # What a test copy moves to the Trash goes to a folder of its own instead, which goes with the support folder.
         self.trash = os.path.join(support, "Trash")
         cmd = ["open", "-g", "-n", self.bundle, "--env", f"QB_SUPPORT_DIR={support}", "--env", f"QB_TRASH_DIR={self.trash}"]
-        for k, v in (env or {}).items():
+        # An orchestrator is started without naming a model, so it would be on the person's own default, which may be a
+        # costly one. This puts every session that names none on Haiku.
+        for k, v in {"ANTHROPIC_MODEL": "haiku", **(env or {})}.items():
             cmd += ["--env", f"{k}={v}"]
         # The defaults-style flag goes first: after a bare flag, macOS would read it as that flag's value.
         cmd += ["--args", "-ApplePersistenceIgnoreState", "YES", "--testing", "--open", project]
@@ -361,7 +364,7 @@ LOOP = flow("Loop", [
     card("start", "Start", 40, 40, command="Go"),
     card("agent", "Counter", 340, 40, instructions=(
         "You are a counter. Each message you get has a first line in square brackets, which you ignore. "
-        "If the rest of the message is the word Go, reply with exactly: X. "
+        "If the rest of the message is the word Go, reply with the single letter X, never with the word Go. "
         "Otherwise the rest is a row of X characters: reply with that row plus one more X. Reply with nothing else.")),
     card("loop", "Enough?", 900, 40, check="contains", value="XXX", maxTries=5, height=140),
     card("end", "Out", 1220, 40),
@@ -383,9 +386,10 @@ APIFAIL = flow("Apifail", [
 PAN = flow("Pan", [card("start", "Near", 300, 200, command="Go"), card("end", "Far", 4000, 200)], [])
 
 ASK = flow("Ask", [
-    card("start", "Start", 40, 40, command="What is the password?"),
-    card("agent", "Asker", 340, 40, instructions="You don't know the password. When a hand-off asks for it, use your SendMessage tool once to ask "
-         "the session that runs this flow to send you a message containing only the word BANANA, then end your turn. "
+    card("start", "Start", 40, 40, command="What is the fruit of the day?"),
+    card("agent", "Asker", 340, 40, instructions="You don't know the fruit of the day. When a hand-off asks for it, use your SendMessage tool once to ask "
+         "the session that runs this flow to use its own SendMessage tool, loading it with ToolSearch if it has to, to send you a "
+         "message containing only the word BANANA, then end your turn. "
          "When that message arrives, reply with exactly the word it contains and nothing else."),
     card("end", "Out", 900, 40),
 ], [("Start", "out", "Asker", 1), ("Asker", "out", "Out", 1)])
@@ -4912,8 +4916,14 @@ def scenario_scroll(app):
     time.sleep(0.6)
     y2 = y()
     check("scrolling over a terminal that isn't focused pans the canvas", abs(y2 - y1) > 20, f"y {y1} -> {y2}")
-    app.op(fid, "scroll", dy=400, mode=mode)
+    # An idle agent shows its summary, and only a terminal on show can be clicked into. The card is brought on screen,
+    # wherever the canvas was left, so the pointer is over its terminal and nothing else.
+    app.op(fid, "showTerminal", card="Alice")
     time.sleep(0.6)
+    app.op(fid, "fit", card="Alice")
+    time.sleep(1)
+    app.op(fid, "zoom", to=1.0)
+    time.sleep(0.3)
     y3 = y()
     app.op(fid, "focus", card="Alice")
     time.sleep(0.6)
@@ -4926,6 +4936,7 @@ def scenario_scroll(app):
     app.op(fid, "focus")
     time.sleep(0.4)
     check("clicking empty canvas takes focus back", app.state(fid)["focusedCard"] is None)
+    app.op(fid, "showTerminal", card="Alice", on=False)
     m0 = app.state(fid)["canvas"]["magnification"]
     app.op(fid, "zoom", to=0.5)
     time.sleep(0.3)
@@ -4937,10 +4948,13 @@ def scenario_faces(app):
     print("faces: an agent card shows its summary, and its Terminal button opens its terminal", flush=True)
     fid = GUARD["id"]
     app.open_flow(GUARD)
+    # The click has to land on the card, wherever an earlier scenario left the canvas.
+    app.op(fid, "fit", card="Alice")
+    time.sleep(0.8)
     app.op(fid, "zoom", to=1.0)
     app.op(fid, "focus")
     app.op(fid, "pick")
-    time.sleep(0.6)
+    time.sleep(1)
     face = lambda: app.state(fid)["sessions"]["Alice"]["face"]
     check("an idle agent shows its summary", face() == "summary", face())
     # The Terminal button sits at the summary's bottom right, above the Error row.
@@ -4958,6 +4972,40 @@ def scenario_faces(app):
     s = app.state(fid)
     check("the settings' terminal button puts them away and shows the terminal",
           s["selected"] == [] and face() == "terminal", f"{s['selected']} {face()} hit={hit}")
+    faces_at_every_zoom(app, fid)
+
+
+def faces_at_every_zoom(app, fid):
+    """Clicks an agent card's Terminal and Summary buttons with the canvas at several zooms. SwiftUI on a zoomed canvas
+    takes a click for one somewhere else, so at 100% alone this proves little."""
+    face = lambda: app.state(fid)["sessions"]["Alice"]["face"]
+
+    def becomes(wanted):
+        deadline = time.time() + 3
+        while face() != wanted and time.time() < deadline:
+            time.sleep(0.1)
+        time.sleep(0.5)  # the card grows or shrinks into place
+        return face() == wanted
+
+    for zoom in (0.7, 1.0, 1.5, 2.0):
+        app.op(fid, "pick")
+        app.op(fid, "showTerminal", card="Alice", on=False)
+        becomes("summary")
+        app.op(fid, "fit", card="Alice")
+        time.sleep(0.8)
+        app.op(fid, "zoom", to=zoom)
+        time.sleep(0.3)
+        hit = app.op(fid, "clickInCard", card="Alice", dx=-44, dy=-36)
+        opened = becomes("terminal")
+        check(f"at {zoom:.0%} zoom the Terminal button opens the terminal", opened, str(hit))
+        if zoom == 2.0:
+            break  # an open card this big runs under the orchestrator's panel
+        app.op(fid, "fit", card="Alice")
+        time.sleep(0.8)
+        app.op(fid, "zoom", to=zoom)
+        time.sleep(0.3)
+        hit = app.op(fid, "clickInCard", card="Alice", dx=-36, dy=48)
+        check(f"at {zoom:.0%} zoom the Summary button folds it back", opened and becomes("summary"), str(hit))
 
 
 def cpu_seconds(pid):
@@ -6186,31 +6234,34 @@ def scenario_features(app):
         app.op(hid, "holdMinute")
     app.op(hid, "close")
 
-    # Spending limit
-    sid = SPEND["id"]
-    with open(os.path.join(app.project, "count.sh"), "w") as script:
-        script.write("for i in $(seq 1 40); do echo $i; sleep 1; done\n")
-    app.open_flow(SPEND)
-    app.op(sid, "run")
-    started = time.time()
-    try:
-        s = app.wait(sid, lambda s: not s["isRunning"] and s["runs"], 90, "the run to stop at its spending limit")
-    except TimeoutError as e:
-        check("a run whose agent passes the spending limit is stopped", False, str(e)[:400])
-        app.op(sid, "stop")
-        s = app.state(sid)
-    took = time.time() - started
-    check("a run whose agent passes the spending limit is stopped before the agent finishes", s["runs"] and s["runs"][-1]["ending"] == "spentLimit"
-          and "Out" not in s["results"], f"{s['runs'][-1:]} {s['results']} after {took:.0f}s, cost {s['cost']}")
-    check("the log says why", any(line.startswith("Run stopped: its agents had spent about") and "more than this flow's limit" in line
-                                  for line in s["log"]), str(s["log"][-4:]))
-    check("its history says it stopped at its spending limit", s["runs"] and s["runs"][-1]["summary"] == "stopped at its spending limit", str(s["runs"][-1:]))
-    try:
-        s = app.wait(sid, lambda s: s["sessions"]["Spender"]["state"] == "idle", 20, "Spender to be interrupted")
-        check("the agent was interrupted", "SLEPT" not in (s["sessions"]["Spender"]["lastReply"] or ""), str(s["sessions"]["Spender"]))
-    except TimeoutError as e:
-        check("the agent was interrupted", False, str(e)[:300])
-    app.op(sid, "close")
+    # Spending limit. Its agent is the one session here on Sonnet, so it can be left out.
+    if os.environ.get("QB_E2E_HAIKU_ONLY"):
+        skip("features: spending limit", "its agent has to be on Sonnet, and QB_E2E_HAIKU_ONLY is set")
+    else:
+        sid = SPEND["id"]
+        with open(os.path.join(app.project, "count.sh"), "w") as script:
+            script.write("for i in $(seq 1 40); do echo $i; sleep 1; done\n")
+        app.open_flow(SPEND)
+        app.op(sid, "run")
+        started = time.time()
+        try:
+            s = app.wait(sid, lambda s: not s["isRunning"] and s["runs"], 90, "the run to stop at its spending limit")
+        except TimeoutError as e:
+            check("a run whose agent passes the spending limit is stopped", False, str(e)[:400])
+            app.op(sid, "stop")
+            s = app.state(sid)
+        took = time.time() - started
+        check("a run whose agent passes the spending limit is stopped before the agent finishes", s["runs"] and s["runs"][-1]["ending"] == "spentLimit"
+              and "Out" not in s["results"], f"{s['runs'][-1:]} {s['results']} after {took:.0f}s, cost {s['cost']}")
+        check("the log says why", any(line.startswith("Run stopped: its agents had spent about") and "more than this flow's limit" in line
+                                      for line in s["log"]), str(s["log"][-4:]))
+        check("its history says it stopped at its spending limit", s["runs"] and s["runs"][-1]["summary"] == "stopped at its spending limit", str(s["runs"][-1:]))
+        try:
+            s = app.wait(sid, lambda s: s["sessions"]["Spender"]["state"] == "idle", 20, "Spender to be interrupted")
+            check("the agent was interrupted", "SLEPT" not in (s["sessions"]["Spender"]["lastReply"] or ""), str(s["sessions"]["Spender"]))
+        except TimeoutError as e:
+            check("the agent was interrupted", False, str(e)[:300])
+        app.op(sid, "close")
 
     # qb run
     check("the app carries the qb helper", os.access(QB, os.X_OK), QB)
@@ -6527,7 +6578,7 @@ def scenario_browser(app):
 
     # The orchestrator builds from the capabilities reference, not from what browsers usually have.
     app.wait(fid, lambda s: s["orchestrator"]["state"] == "idle", 120, "the orchestrator to be ready")
-    app.op(fid, "type", card="orchestrator", text="In one line: name every browser tool an agent with a browser has, "
+    app.op(fid, "type", card="orchestrator", text="In one line, from your Queen Bee capabilities reference and no other browser you have tools for: name every browser tool an agent card with a browser has, "
            "separated by commas, then say YES or NO to whether it can open a second tab.")
     app.wait(fid, lambda s: s["orchestrator"]["state"] != "idle", 30, "the orchestrator to start")
     s = app.wait(fid, lambda s: s["orchestrator"]["state"] == "idle", 120, "the orchestrator to answer")
@@ -7247,6 +7298,10 @@ def scenario_trust():
                 app.op(f["id"], "undo")
                 states = {k: v["state"] for k, v in app.state(f["id"])["sessions"].items()}
                 check(f"{label}: nor does asking for an agent, or an edit, start one", all(s == "notStarted" for s in states.values()), str(states))
+                if press == "Quit":
+                    subprocess.run(["kill", "-TERM", str(app.pid)])
+                    check(f"{label}: the app quits", until(lambda: app.pid in pids(), lambda running: not running, 8) is False)
+                    return
                 app.op(f["id"], "sheet", press=press)
 
             def screens():
@@ -7276,7 +7331,8 @@ def scenario_trust():
             app.quit()
 
     for case in (("a plain folder", "-t1", "Trust This Project", False), ("a folder in a repository", "-t2", "Trust This Project", True),
-                 ("Not Now", "-t3", "Not Now", False), ("flows already trusted", "-t4", "Trust This Project", False, True),
+                 ("Not Now", "-t3", "Not Now", False), ("quitting while it is asked", "-t6", "Quit", False),
+                 ("flows already trusted", "-t4", "Trust This Project", False, True),
                  ("flows already trusted in a repository", "-t5", "Trust This Project", True, True)):
         one(*case)
 
