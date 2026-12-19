@@ -939,25 +939,42 @@ final class CanvasView: NSView, NSGestureRecognizerDelegate {
     /// Moves the cards a drag carries to their origins plus `translation`, settled against the
     /// other cards and the grid by where the card under the pointer lands. Option turns that off.
     func drag(_ origins: [String: CGPoint], primary: String, by translation: CGPoint) {
-        guard let controller, let card = shownFlow.card(primary), let start = origins[primary] else { return }
-        var offset = CGSize(width: translation.x, height: translation.y)
+        guard let controller, let card = shownFlow.card(primary), origins[primary] != nil else { return }
+        // Where the card was drawn when the drag began. Which cards move it along changes as it goes, so it is held
+        // to that place and the pointer's travel, and where it sits in the flow is worked out from them.
+        let from = dragDrawnFrom ?? CGPoint(x: card.x, y: card.y)
+        dragDrawnFrom = from
+        var place = CGPoint(x: from.x + translation.x, y: from.y + translation.y)
         if NSEvent.modifierFlags.contains(.option) {
             overlay.guides = []
         } else {
-            // Snapped where it is drawn, which may be moved along from where it sits in the flow.
-            let drawnX = start.x + (shownLayout.shifts[primary] ?? 0)
-            let moving = CGRect(x: drawnX + translation.x, y: start.y + translation.y, width: card.width, height: card.height)
+            // Snapped where it is drawn, at the size it is drawn.
+            let moving = CGRect(x: place.x, y: place.y, width: card.width, height: card.height)
             let others = shownFlow.cards.filter { origins[$0.id] == nil && cardViews[$0.id]?.isHidden != true }.map(CanvasGeometry.frame(of:))
             // Six points on screen, whatever the zoom.
             let reach = 6 / max(scrollView.magnification, 0.01)
             let settled = Snapping.snap(moving, to: others, grid: CanvasGeometry.gridStep, tolerance: reach)
-            offset = CGSize(width: settled.origin.x - drawnX, height: settled.origin.y - start.y)
+            place = settled.origin
             overlay.guides = settled.guides
         }
-        controller.moveCards(from: origins, by: offset)
+        let flow = controller.displayedFlow
+        let moving = flow.cards.compactMap { card in
+            origins[card.id].map { origin in
+                var card = card
+                card.x = origin.x
+                card.y = origin.y
+                return card
+            }
+        }
+        controller.moveCards(from: origins, by: shownLayout.travel(of: moving, lead: primary, drawnAt: place, in: flow))
     }
 
+    /// Where the card being dragged was drawn when the drag began.
+    private var dragDrawnFrom: CGPoint?
+
+    /// A drag has ended.
     func clearGuides() {
+        dragDrawnFrom = nil
         overlay.guides = []
     }
 
