@@ -98,6 +98,45 @@ public enum Transcripts {
         }
     }
 
+    /// What the agent said in the last message of a transcript, given the file's lines or its tail. Nil when the
+    /// latest thing in it is the person's, so the reply isn't there yet; empty when the message has no words in it.
+    ///
+    /// Claude Code reports a finished turn's reply as empty when the message ends in thinking that follows its words.
+    /// Each part of a message is a line of its own here, and the lines share the message's id.
+    public static func lastReply(in lines: Data) -> String? {
+        var id: String?
+        var parts: [String] = []
+        for line in lines.split(separator: UInt8(ascii: "\n")).reversed() {
+            guard let entry = try? JSONValue.parse(Data(line)), entry["isSidechain"]?.boolValue != true else { continue }
+            let message = entry["message"]
+            switch entry["type"]?.stringValue {
+            case "assistant":
+                let this = message?["id"]?.stringValue ?? ""
+                guard id == nil || id == this else { return parts.reversed().joined(separator: "\n\n") }
+                id = this
+                for part in (message?["content"]?.arrayValue ?? []).reversed() where part["type"]?.stringValue == "text" {
+                    if let text = part["text"]?.stringValue, !text.isEmpty { parts.append(text) }
+                }
+            case "user":
+                // What a tool came back with, or what the person or a hand-off said.
+                return id == nil ? nil : parts.reversed().joined(separator: "\n\n")
+            default:
+                continue
+            }
+        }
+        return id == nil ? nil : parts.reversed().joined(separator: "\n\n")
+    }
+
+    /// The same for session `id`, read from the end of its transcript.
+    public static func lastReply(ofSession id: String,
+                                 projects: URL = URL(fileURLWithPath: NSHomeDirectory()).appendingPathComponent(".claude/projects")) -> String? {
+        guard let url = copies(of: id, in: projects).first, let file = try? FileHandle(forReadingFrom: url) else { return nil }
+        defer { try? file.close() }
+        let size = (try? file.seekToEnd()) ?? 0
+        try? file.seek(toOffset: size > 2_000_000 ? size - 2_000_000 : 0)
+        return (try? file.readToEnd()).flatMap { lastReply(in: $0) }
+    }
+
     /// How a session should be started, given where its transcript is.
     public enum Start: Equatable, Sendable {
         /// The transcript is in the folder the session starts in: carry on with it.

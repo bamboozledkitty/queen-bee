@@ -18,6 +18,29 @@ import Testing
         #expect(!Transcripts.isFolder("-tmp-x-y", for: "/tmp/x"))
     }
 
+    private func said(_ lines: String...) -> String? { Transcripts.lastReply(in: Data(lines.joined(separator: "\n").utf8)) }
+    private let prompt = #"{"type":"user","message":{"role":"user","content":"Go"}}"#
+    private func part(_ id: String, _ type: String, _ text: String) -> String {
+        #"{"type":"assistant","message":{"id":"\#(id)","content":[{"type":"\#(type)","\#(type)":"\#(text)"}]}}"#
+    }
+
+    @Test func aReplyFollowedByThinkingIsStillRead() {
+        #expect(said(prompt, part("m1", "text", "X"), part("m1", "thinking", ""), #"{"type":"system"}"#) == "X")
+        #expect(said(prompt, part("m1", "text", "One"), part("m1", "thinking", ""), part("m1", "text", "Two")) == "One\n\nTwo")
+    }
+
+    @Test func onlyTheLastMessageIsTheReply() {
+        #expect(said(prompt, part("m1", "text", "Looking"), part("m2", "text", "Done")) == "Done")
+        #expect(said(prompt, part("m1", "text", "Looking"), part("m2", "thinking", "")) == "")
+        let aside = #"{"type":"assistant","isSidechain":true,"message":{"id":"s","content":[{"type":"text","text":"Aside"}]}}"#
+        #expect(said(prompt, part("m1", "text", "Done"), aside) == "Done")
+    }
+
+    @Test func aReplyNotWrittenYetIsNotTheOneBefore() {
+        #expect(said(part("m1", "text", "Old"), prompt) == nil)
+        #expect(said("not json", "") == nil)
+    }
+
     @Test func onlyAShortFolderNameIsKnownExactly() {
         #expect(Transcripts.exactFolderName(for: "/tmp/x") == "-tmp-x")
         #expect(Transcripts.exactFolderName(for: "/" + String(repeating: "a", count: 250)) == nil)

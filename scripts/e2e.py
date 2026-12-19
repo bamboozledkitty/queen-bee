@@ -364,7 +364,7 @@ LOOP = flow("Loop", [
     card("start", "Start", 40, 40, command="Go"),
     card("agent", "Counter", 340, 40, instructions=(
         "You are a counter. Each message you get has a first line in square brackets, which you ignore. "
-        "If the rest of the message is the word Go, reply with exactly: X. "
+        "If the rest of the message is the word Go, reply with the single letter X, never with the word Go. "
         "Otherwise the rest is a row of X characters: reply with that row plus one more X. Reply with nothing else.")),
     card("loop", "Enough?", 900, 40, check="contains", value="XXX", maxTries=5, height=140),
     card("end", "Out", 1220, 40),
@@ -4916,12 +4916,15 @@ def scenario_scroll(app):
     time.sleep(0.6)
     y2 = y()
     check("scrolling over a terminal that isn't focused pans the canvas", abs(y2 - y1) > 20, f"y {y1} -> {y2}")
-    app.op(fid, "scroll", dy=400, mode=mode)
-    time.sleep(0.6)
-    y3 = y()
-    # An idle agent shows its summary, and only a terminal on show can be clicked into.
+    # An idle agent shows its summary, and only a terminal on show can be clicked into. The card is brought on screen,
+    # wherever the canvas was left, so the pointer is over its terminal and nothing else.
     app.op(fid, "showTerminal", card="Alice")
     time.sleep(0.6)
+    app.op(fid, "fit", card="Alice")
+    time.sleep(1)
+    app.op(fid, "zoom", to=1.0)
+    time.sleep(0.3)
+    y3 = y()
     app.op(fid, "focus", card="Alice")
     time.sleep(0.6)
     s = app.state(fid)
@@ -6575,7 +6578,7 @@ def scenario_browser(app):
 
     # The orchestrator builds from the capabilities reference, not from what browsers usually have.
     app.wait(fid, lambda s: s["orchestrator"]["state"] == "idle", 120, "the orchestrator to be ready")
-    app.op(fid, "type", card="orchestrator", text="In one line: name every browser tool an agent with a browser has, "
+    app.op(fid, "type", card="orchestrator", text="In one line, from your Queen Bee capabilities reference and no other browser you have tools for: name every browser tool an agent card with a browser has, "
            "separated by commas, then say YES or NO to whether it can open a second tab.")
     app.wait(fid, lambda s: s["orchestrator"]["state"] != "idle", 30, "the orchestrator to start")
     s = app.wait(fid, lambda s: s["orchestrator"]["state"] == "idle", 120, "the orchestrator to answer")
