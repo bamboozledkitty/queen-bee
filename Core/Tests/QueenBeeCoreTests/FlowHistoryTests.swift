@@ -124,6 +124,36 @@ private extension CardPatch {
         #expect(history.versions().map(\.summary) == ["Added B", "First version"])
     }
 
+    @Test func savesPartWayThroughASecondJoinAndArePruned() throws {
+        // A real save is never on a whole second, and a version's own time is kept to one.
+        let history = temporary()
+        try history.record(try flow(["A"]), by: .person, at: Date(timeIntervalSince1970: 1000.789))
+        for (i, names) in [["A", "B"], ["A", "B", "C"], ["A", "B", "C", "D"]].enumerated() {
+            try history.record(try flow(names), by: .person, at: Date(timeIntervalSince1970: 2000.456 + Double(i)))
+        }
+        #expect(history.versions().map(\.summary) == ["3 changes", "First version"])
+        history.prune(before: Date(timeIntervalSince1970: 1500))
+        #expect(history.versions().map(\.summary) == ["3 changes"])
+        history.removeAll()
+        #expect(history.versions().isEmpty)
+    }
+
+    @Test func goingBackToAVersionKeepsTheOneLeftBehind() throws {
+        let history = temporary()
+        try history.record(try flow(["A"]), by: .person, at: Date(timeIntervalSince1970: 1000.1))
+        try history.record(try flow(["A", "B"]), by: .person, at: Date(timeIntervalSince1970: 1200.2))
+        try history.record(try flow(["A"]), by: .person, at: Date(timeIntervalSince1970: 1201.3), alone: true)
+        #expect(history.versions().map(\.summary) == ["Removed B", "Added B", "First version"])
+    }
+
+    @Test func aRenameIsCalledOne() throws {
+        let before = try flow(["A"])
+        var after = before
+        after.name = "Weekly post"
+        #expect(FlowChanges.between(before, after).describe(old: before, new: after) == "Renamed to Weekly post")
+        #expect(FlowChanges.between(before, before).describe(old: before, new: before) == "No changes")
+    }
+
     @Test func changesByOneAuthorCloseTogetherJoin() throws {
         let history = temporary()
         try history.record(try flow(["A"]), by: .person, at: Date(timeIntervalSince1970: 1000))

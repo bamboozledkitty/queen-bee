@@ -451,7 +451,17 @@ enum TestHarness {
             guard let cardID else { return ["error": "drag needs card"] }
             controller.beginGesture()
             let origins = controller.dragOrigins(for: cardID)
-            controller.moveCards(from: origins, by: CGSize(width: payload["dx"]?.doubleValue ?? 0, height: payload["dy"]?.doubleValue ?? 0))
+            let by = CGSize(width: payload["dx"]?.doubleValue ?? 0, height: payload["dy"]?.doubleValue ?? 0)
+            if payload["onCanvas"]?.boolValue == true, let canvas = controller.canvas {
+                // In steps, as a pointer moves, with the canvas settling each card where it is drawn.
+                for step in 1...10 {
+                    canvas.drag(origins, primary: cardID, by: CGPoint(x: by.width * Double(step) / 10, y: by.height * Double(step) / 10))
+                    try? await Task.sleep(for: .milliseconds(30))
+                }
+                canvas.clearGuides()
+            } else {
+                controller.moveCards(from: origins, by: by)
+            }
             controller.endGesture("Move")
             return ["moved": .number(Double(origins.count))]
         case "history":

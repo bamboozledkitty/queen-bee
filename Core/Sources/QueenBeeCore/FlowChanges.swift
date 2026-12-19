@@ -40,7 +40,10 @@ public struct FlowChanges: Equatable, Sendable {
 
     /// A few words for a list of versions: what the one change was, or how many there were.
     public func describe(old: Flow, new: Flow) -> String {
-        if count == 0 { return "No changes" }
+        if count == 0 {
+            if old.name != new.name { return "Renamed to \(new.name)" }
+            return FlowHistory.comparable(old) == FlowHistory.comparable(new) ? "No changes" : "Changed the flow's details"
+        }
         func name(_ id: String) -> String { new.card(id)?.name ?? old.card(id)?.name ?? "a card" }
         let cards = added.count + changed.count + removed.count
         if cards == 1 {
