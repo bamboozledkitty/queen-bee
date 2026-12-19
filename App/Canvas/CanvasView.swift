@@ -303,6 +303,7 @@ final class CanvasView: NSView, NSGestureRecognizerDelegate {
         // grew moved along. Everything placed on the canvas reads this copy; edits go to the flow itself.
         let layout = controller.shownLayout
         let flow = layout.apply(to: controller.displayedFlow)
+        planTween(to: layout, of: controller.displayedFlow)
         shownLayout = layout
         shownFlow = flow
         // Wiring warnings, plus the ones about Flow cards, which need the whole project and so are worked out once.
@@ -398,6 +399,8 @@ final class CanvasView: NSView, NSGestureRecognizerDelegate {
             cardViews[id] = nil
         }
         syncGroups(flow, controller)
+        // Mid-way through a card growing or shrinking, everything is drawn where the movement has got to.
+        if tween != nil { placeTween() }
         didFirstSync = true
         // A card that has just been picked or added is brought into the clear part of the canvas, beside its settings.
         let picked = controller.selection.cardIDs
@@ -412,6 +415,61 @@ final class CanvasView: NSView, NSGestureRecognizerDelegate {
     /// The flow as drawn, and the layout that made it, from the last sync.
     private(set) var shownFlow = Flow(name: "")
     private(set) var shownLayout = ShownLayout(flow: Flow(name: ""), faces: [:])
+
+    // MARK: Cards growing and shrinking
+
+    /// The movement under way from where the cards were drawn to where the layout now puts them.
+    private var tween: LayoutTween?
+    /// Ticks with the screen while `tween` runs.
+    private var ticker: CADisplayLink?
+    /// Each card's own frame in the flow at the last sync, and which flow it was, to tell an edit from a change of face.
+    private var lastOwnFrames: [String: CGRect] = [:]
+    private var lastFlowID: String?
+
+    /// Starts the cards moving when only how they are drawn changed: an agent folding to its summary or opening its
+    /// terminal, or a card's settings opening in it. A drag, a resize, an edit or another flow goes at once.
+    private func planTween(to layout: ShownLayout, of flow: Flow) {
+        let own = Dictionary(flow.cards.map { ($0.id, CanvasGeometry.frame(of: $0)) }, uniquingKeysWith: { a, _ in a })
+        defer { lastOwnFrames = own; lastFlowID = flow.id }
+        let sameFlow = didFirstSync && lastFlowID == flow.id
+        if sameFlow, Theme.Motion.isAllowed, NSEvent.pressedMouseButtons == 0,
+           LayoutTween.animates(ownBefore: lastOwnFrames, ownNow: own, drawnBefore: shownLayout.frames, drawnNow: layout.frames) {
+            let now = CACurrentMediaTime()
+            // Interrupted, it carries on from where the cards are now.
+            let from = tween.map { $0.frames(at: now) } ?? shownLayout.frames
+            tween = LayoutTween(from: from, to: layout.frames, start: now, duration: Theme.Motion.standardDuration)
+            if ticker == nil {
+                let link = displayLink(target: self, selector: #selector(tick))
+                link.add(to: .main, forMode: .common)
+                ticker = link
+            }
+        } else if !sameFlow || own != lastOwnFrames {
+            endTween()
+        }
+    }
+
+    @objc private func tick() { placeTween() }
+
+    /// Puts the cards and their links where the movement has got to, and ends it once they have arrived.
+    private func placeTween() {
+        guard let tween, let controller else { return endTween() }
+        let now = CACurrentMediaTime()
+        let drawn = LayoutTween.place(shownFlow, at: tween.frames(at: now))
+        for card in drawn.cards {
+            guard let view = cardViews[card.id] else { continue }
+            let frame = CardView.frame(for: card)
+            if view.frame != frame { view.frame = frame }
+        }
+        linkLayer.flow = drawn
+        syncGroups(drawn, controller)
+        if tween.isDone(at: now) { endTween() }
+    }
+
+    private func endTween() {
+        ticker?.invalidate()
+        ticker = nil
+        tween = nil
+    }
 
     /// Zooms so all of `ids` are in view.
     func zoom(toCards ids: Set<String>) {
