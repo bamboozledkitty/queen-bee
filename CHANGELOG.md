@@ -6,6 +6,8 @@ All notable changes to Queen Bee are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.11.0] - 2026-12-19
+
 ### Added
 
 - History for each flow on the Mac. The clock button beside the flow's name lists its saved versions from the last 30 days, newest first, each with who made it (you, the orchestrator or a paired device) and what changed, such as "Added Slack version". Changes by one author close together are one version. Pick one to see the flow as it was on the canvas, then go back to now or restore it. Restoring can be undone, and the flow as it was stays in History. Versions are kept in the app's own folder, never in your project.
@@ -384,7 +386,8 @@ First public release.
 - The test harness is compiled out of release builds.
 - Releases are signed with a Developer ID and use the hardened runtime. They are not yet notarized by Apple.
 
-[Unreleased]: https://github.com/bamboozledkitty/queen-bee/compare/v0.10.2...HEAD
+[Unreleased]: https://github.com/bamboozledkitty/queen-bee/compare/v0.11.0...HEAD
+[0.11.0]: https://github.com/bamboozledkitty/queen-bee/compare/v0.10.2...v0.11.0
 [0.10.2]: https://github.com/bamboozledkitty/queen-bee/compare/v0.10.1...v0.10.2
 [0.10.1]: https://github.com/bamboozledkitty/queen-bee/compare/v0.10.0...v0.10.1
 [0.10.0]: https://github.com/bamboozledkitty/queen-bee/compare/v0.9.0...v0.10.0
