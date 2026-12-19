@@ -19,6 +19,13 @@ whatever Claude Code can do under the permission mode its card has, so treat a f
   not shared by accident. Flows that arrive later in a folder you already trusted are not asked about again.
   A flow file whose ids the app could not have made, such as a card called `orchestrator` or an id with a slash
   in it, is not loaded and shows in the sidebar as a file the app can't read.
+- **Trusting a folder is asked once for each project.** Claude Code asks in every terminal whether you trust a
+  folder until an answer is saved. Queen Bee asks once instead, before a new project's agents start, and saves a yes
+  in Claude Code's own settings file, `~/.claude.json`. It changes only that folder's entry, or that of the whole
+  repository the folder is in, as Claude Code does. Files in a trusted folder, such as hooks in its `.claude`
+  settings, can run commands without asking, so say yes only to a folder whose source you know. In Queen Bee, only a
+  click on your Mac says yes: no device, link, flow file, `qb run` or orchestrator tool can. A flow that isn't on
+  screen on your Mac when it opens, and an agent set to work in some other folder, still ask in the terminal.
 - **Permission modes are limited.** A card can use manual, accept edits, plan or auto. A mode that skips permission
   checks cannot be set from a flow file, the settings panel or the orchestrator's tools.
 - **Script cards run commands with no prompt.** A Script card runs a shell command as you when a run reaches it.

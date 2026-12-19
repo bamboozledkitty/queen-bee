@@ -252,6 +252,9 @@ final class FlowController: ToolHost {
     @ObservationIgnored private var hasReadGitForDevice = false
     /// The flow is asking where it should work, the first time it opens. Its agents wait for the answer.
     var asksForWorkplace = false
+    /// True while the person is being asked whether they trust the project's folder. Its agents wait for the answer.
+    private(set) var asksForTrust = false
+    private var isWaitingToStart: Bool { asksForWorkplace || asksForTrust }
     /// The person said "Not now" to that question: it isn't asked again until the app is next opened.
     @ObservationIgnored private var workplaceDeferred = false
     /// The folder each session was started in, by card id, with the orchestrator under its key.
@@ -779,6 +782,14 @@ final class FlowController: ToolHost {
         heldBack.removeAll()
         Task {
             while services.environment == nil { try? await Task.sleep(for: .milliseconds(100)) }
+            // A new project's folder is asked about once, here, rather than by every agent in its own terminal. Only for
+            // the flow on screen: one a device or another flow opens has nobody at the Mac to ask.
+            if services.current === self {
+                asksForTrust = true
+                if let problem = await project.settleTrust() { append(problem, kept: true) }
+                asksForTrust = false
+                guard isOpen else { return }
+            }
             // The first time a flow opens in a repository, it asks where it works before any agent starts.
             git = await Git.info(at: project.root)
             if shouldAskForWorkplace {
@@ -799,7 +810,7 @@ final class FlowController: ToolHost {
         guard isOpen else { return open() }
         heldBack.removeAll()
         // Not before the person has said where the flow works.
-        if services.environment != nil, !asksForWorkplace { startMissingSessions() }
+        if services.environment != nil, !isWaitingToStart { startMissingSessions() }
     }
 
     /// True when the flow is open and has an agent whose session is waiting to be asked for.
@@ -1546,7 +1557,7 @@ final class FlowController: ToolHost {
     }
 
     /// Whether the toolbar's Restart can do anything: the flow's sessions are up, not waiting on where it works.
-    var canRestartAgents: Bool { isOpen && services.environment != nil && !asksForWorkplace }
+    var canRestartAgents: Bool { isOpen && services.environment != nil && !isWaitingToStart }
 
     /// Every agent, and the orchestrator unless it is left out. A new agent that hasn't been started yet is left
     /// waiting, as it was.
@@ -1600,6 +1611,7 @@ final class FlowController: ToolHost {
     /// it was done, otherwise why not, in words the device shows. The Mac has already checked that the device may control.
     func restartAgents(_ which: RemoteRestart, byDevice name: String) -> String? {
         guard canRestartAgents else {
+            if asksForTrust { return "Say on your Mac whether you trust this project's folder first." }
             return asksForWorkplace ? "Choose where this flow works on your Mac first." : "This flow's agents can't be restarted just now."
         }
         switch restartPlan(which) {
