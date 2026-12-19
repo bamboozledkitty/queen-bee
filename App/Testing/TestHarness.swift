@@ -344,6 +344,12 @@ enum TestHarness {
         case "focus":
             controller.canvas?.testFocus(cardID: cardID)
             return [:]
+        case "clickInCard":
+            // A real click at a spot on a card as drawn, measured from its top left, or from its right or bottom
+            // edge when negative. Says what was under the pointer.
+            guard let cardID else { return ["error": "clickInCard needs card"] }
+            let hit = controller.canvas?.testClick(cardID: cardID, dx: payload["dx"]?.doubleValue ?? 0, dy: payload["dy"]?.doubleValue ?? 0)
+            return ["hit": hit.map(JSONValue.string) ?? .null]
         case "scroll":
             let how = controller.canvas?.testScroll(cardID: cardID, dy: payload["dy"]?.doubleValue ?? -120,
                                                     mode: payload["mode"]?.stringValue ?? "direct", withCommand: payload["command"]?.boolValue ?? false)
@@ -445,9 +451,28 @@ enum TestHarness {
             guard let cardID else { return ["error": "drag needs card"] }
             controller.beginGesture()
             let origins = controller.dragOrigins(for: cardID)
-            controller.moveCards(from: origins, by: CGSize(width: payload["dx"]?.doubleValue ?? 0, height: payload["dy"]?.doubleValue ?? 0))
+            let by = CGSize(width: payload["dx"]?.doubleValue ?? 0, height: payload["dy"]?.doubleValue ?? 0)
+            if payload["onCanvas"]?.boolValue == true, let canvas = controller.canvas {
+                // In steps, as a pointer moves, with the canvas settling each card where it is drawn.
+                for step in 1...10 {
+                    canvas.drag(origins, primary: cardID, by: CGPoint(x: by.width * Double(step) / 10, y: by.height * Double(step) / 10))
+                    try? await Task.sleep(for: .milliseconds(30))
+                }
+                canvas.clearGuides()
+            } else {
+                controller.moveCards(from: origins, by: by)
+            }
             controller.endGesture("Move")
             return ["moved": .number(Double(origins.count))]
+        case "history":
+            // The flow's saved versions, newest first; "preview" puts one on the canvas, "back" ends that.
+            controller.loadVersions()
+            if let index = payload["preview"]?.doubleValue.map(Int.init), controller.versions.indices.contains(index) {
+                controller.preview(controller.versions[index])
+            }
+            if payload["back"]?.boolValue == true { controller.endPreview() }
+            return ["versions": .array(controller.versions.map { ["author": .string($0.author.label), "summary": .string($0.summary)] }),
+                    "previewing": .bool(controller.previewVersion != nil)]
         case "tool":
             // Calls one of the orchestrator's tools, as its session would.
             guard let name = payload["name"]?.stringValue else { return ["error": "tool needs name"] }
@@ -525,6 +550,7 @@ enum TestHarness {
             described["model"] = card.model.map(JSONValue.string) ?? .null
             described["effort"] = card.effort.map(JSONValue.string) ?? .null
             described["width"] = .number(card.width)
+            described["face"] = .string(controller.face(ofCard: card.id) == .terminal ? "terminal" : "summary")
             if let tab = controller.browserTab(forCard: card.id) {
                 described["browser"] = [
                     "url": .string(tab.url), "title": .string(tab.title), "attached": .bool(tab.isAttached),

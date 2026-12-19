@@ -39,6 +39,8 @@ enum Theme {
     /// The canvas, its cards and links, and the terminals in them, in the redesign's colours. AppKit views draw
     /// with these; SwiftUI views take `Palette` directly.
     enum Canvas {
+        /// Cards and links that step back: the rest of the flow while a card's settings are open.
+        static let dimmedAlpha = DS.Emphasis.dimmed
         static let paper = Palette.panel.platform
         static let dot = Palette.canvasDot.platform
         static let card = Palette.raised.platform
@@ -52,6 +54,7 @@ enum Theme {
         static let textMuted = Palette.textMuted.platform
         static let textFaint = Palette.textFaint.platform
         static let accent = Palette.accent.platform
+        static let accentTint = Palette.accentTint.platform
 
         static let live = Palette.live.platform
         static let liveTint = Palette.liveTint.platform
@@ -75,6 +78,8 @@ enum Theme {
         static let standardDuration = DS.Motion.standardDuration
         static let travelDuration = DS.Motion.travelDuration
         static let march = DS.Motion.march
+        static let sweep = DS.Motion.sweep
+        static let sweepLength = DS.Motion.sweepLength
 
         /// False when the person has asked the Mac for less motion.
         static var isAllowed: Bool { !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion }
