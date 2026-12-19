@@ -101,7 +101,7 @@ enum DebugParity {
             return {
                 guard let snapshot = client.mirror.snapshot, let at = point(rest) else { return noSuch }
                 // What the map does with a finger on it.
-                let map = MapLayout(snapshot: snapshot, visible: client.canvas.visibleRect, selected: client.canvas.selection.cardIDs)
+                let map = MapLayout(snapshot: snapshot, faces: FaceInputs(pinned: client.canvas.openTerminals, slow: client.canvas.slowToStart), visible: client.canvas.visibleRect, selected: client.canvas.selection.cardIDs)
                 client.canvas.look(at: map.point(at: at))
                 await settle()
                 return nil
@@ -255,7 +255,7 @@ enum DebugParity {
             "roles": (client.mirror.library?.roles ?? []).map { ["name": $0.name, "instructions": $0.instructions, "model": $0.model] },
         ]
         if let snapshot {
-            let map = MapLayout(snapshot: snapshot, visible: canvas.visibleRect, selected: canvas.selection.cardIDs)
+            let map = MapLayout(snapshot: snapshot, faces: FaceInputs(pinned: client.canvas.openTerminals, slow: client.canvas.slowToStart), visible: canvas.visibleRect, selected: canvas.selection.cardIDs)
             state["mapView"] = rect(map.view)
             state["restart"] = Dictionary(snapshot.run.awaitingRestart.map { (name($0.key), $0.value) }) { first, _ in first }
             let cost = CostSheet(snapshot, run: RunOnShow(snapshot, viewed: canvas.viewedRun), flows: client.openFlow?.project.flows ?? [])

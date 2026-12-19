@@ -71,7 +71,7 @@ struct Minimap: View {
 
     var body: some View {
         if client.canvas.showsMap, let snapshot = client.mirror.snapshot {
-            let map = MapLayout(snapshot: snapshot, visible: client.canvas.visibleRect, selected: client.canvas.selection.cardIDs)
+            let map = MapLayout(snapshot: snapshot, faces: FaceInputs(pinned: client.canvas.openTerminals, slow: client.canvas.slowToStart), visible: client.canvas.visibleRect, selected: client.canvas.selection.cardIDs)
             Canvas { context, _ in
                 for card in map.cards {
                     context.fill(Path(card.rect), with: .color(card.tone.ui.opacity(card.isStrong ? 1 : 0.55)))
@@ -112,8 +112,9 @@ nonisolated struct MapLayout {
     private var scale: CGFloat
     private var inset: CGSize
 
-    @MainActor init(snapshot: RemoteFlowSnapshot, visible: CGRect, selected: Set<String>, size: CGSize = Minimap.size) {
-        let flow = snapshot.flow, run = snapshot.run
+    @MainActor init(snapshot: RemoteFlowSnapshot, faces: FaceInputs, visible: CGRect, selected: Set<String>, size: CGSize = Minimap.size) {
+        // Where the canvas draws the cards, so a tap on one goes to it.
+        let flow = ShownLayout(flow: snapshot.flow, faces: CanvasContent.faces(in: snapshot, faces)).apply(to: snapshot.flow), run = snapshot.run
         let frames = flow.cards.map(CanvasGeometry.frame(of:))
         // The map is of the flow, so the cards fill it, with the screen's outline drawn over them.
         world = (frames.isEmpty ? visible : frames.reduce(CGRect.null) { $0.union($1) }).insetBy(dx: -80, dy: -80)

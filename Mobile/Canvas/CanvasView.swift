@@ -359,13 +359,28 @@ final class CanvasView: UIView, UIScrollViewDelegate, UIGestureRecognizerDelegat
     }
 
     /// The agent card whose Terminal or Summary a tap at a canvas point is on, if any, and which it asks for.
-    private func faceTarget(at point: CGPoint) -> (id: String, open: Bool)? {
+    /// The nearest, when several are within reach.
+    private func faceTarget(at point: CGPoint) -> (id: String, open: Bool, distance: CGFloat)? {
         let zoom = scrollView.zoomScale
+        var nearest: (id: String, open: Bool, distance: CGFloat)?
         for (id, view) in cardViews where !content.folded.contains(id) {
             guard let agent = view as? AgentCardView, let target = agent.faceTarget(zoom: zoom), target.reach.contains(point) else { continue }
-            return (id, target.opens)
+            let distance = hypot(target.reach.midX - point.x, target.reach.midY - point.y)
+            if distance < nearest?.distance ?? .greatestFiniteMagnitude { nearest = (id, target.opens, distance) }
         }
-        return nil
+        return nearest
+    }
+
+    /// Whether an "open full screen" mark within reach of a point is nearer than something `distance` away. Zoomed out,
+    /// the Summary button's reach covers the mark beside it.
+    private func isNearerFullScreen(than distance: CGFloat, at point: CGPoint) -> Bool {
+        let zoom = scrollView.zoomScale
+        return cardViews.contains { id, view in
+            guard !content.folded.contains(id), let agent = view as? AgentCardView else { return false }
+            return [agent.expandTarget(zoom: zoom), agent.browserExpandTarget(zoom: zoom)].contains { target in
+                target.map { $0.contains(point) && hypot($0.midX - point.x, $0.midY - point.y) < distance } ?? false
+            }
+        }
     }
 
     /// The agent card whose browser's "open full screen" mark a tap at a canvas point is on, if any.
@@ -684,7 +699,7 @@ final class CanvasView: UIView, UIScrollViewDelegate, UIGestureRecognizerDelegat
 
     /// What a tap at a canvas point does.
     func tap(at point: CGPoint) {
-        if let face = faceTarget(at: point) {
+        if let face = faceTarget(at: point), !isNearerFullScreen(than: face.distance, at: point) {
             model.setTerminalOpen(face.open, forCard: face.id)
         } else if let id = browserExpandTarget(at: point) {
             model.expandBrowser?(id)

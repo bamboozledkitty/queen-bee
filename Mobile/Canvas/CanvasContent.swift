@@ -102,12 +102,24 @@ nonisolated struct CanvasContent: Equatable {
     var folded: Set<String> = []
     var isEditing = false
     /// Where each card is drawn, which `cards` already has: agents on their summary compact, and the cards beside
-    /// them closed up or moved along. Edits are made where the card sits in the flow, by `layout.stored`.
+    /// them closed up or moved along. Edits are made where the card sits in the flow, by `layout.travel`.
     var layout = ShownLayout(flow: Flow(name: ""), faces: [:])
 
     static func == (a: CanvasContent, b: CanvasContent) -> Bool {
         a.flowID == b.flowID && a.isEditing == b.isEditing && a.cards == b.cards && a.contexts == b.contexts && a.groups == b.groups && a.folded == b.folded
             && a.links.elementsEqual(b.links) { $0.id == $1.id && $0.look == $1.look }
+    }
+
+    /// The face each agent card shows here.
+    static func faces(in snapshot: RemoteFlowSnapshot, _ inputs: FaceInputs) -> [String: CardFace] {
+        let run = snapshot.run
+        var faces: [String: CardFace] = [:]
+        for card in snapshot.flow.cards where card.kind == .agent {
+            faces[card.id] = CardFace.of(state: run.sessions[card.id], awaitingAnswer: run.awaitingAnswer.contains(card.id),
+                                         isFocused: false, isPinnedOpen: inputs.pinned.contains(card.id),
+                                         isSlowToStart: inputs.slow.contains(card.id), hasBrowser: card.browser == true)
+        }
+        return faces
     }
 
     /// This mirrors `sync()` and `syncGroups()` in the Mac's `App/Canvas/CanvasView.swift`, reading the
@@ -122,12 +134,7 @@ nonisolated struct CanvasContent: Equatable {
         // Each agent shows its summary, or its terminal while it needs the person, has a browser, or was opened.
         // Typing happens in the full-screen terminal here, which covers the canvas, so no card opens for it.
         let own = snapshot.flow
-        var faces: [String: CardFace] = [:]
-        for card in own.cards where card.kind == .agent {
-            faces[card.id] = CardFace.of(state: run.sessions[card.id], awaitingAnswer: run.awaitingAnswer.contains(card.id),
-                                         isFocused: false, isPinnedOpen: faceInputs.pinned.contains(card.id),
-                                         isSlowToStart: faceInputs.slow.contains(card.id), hasBrowser: card.browser == true)
-        }
+        let faces = Self.faces(in: snapshot, faceInputs)
         layout = ShownLayout(flow: own, faces: faces)
         // Everything below is placed where the card is drawn.
         let flow = layout.apply(to: own)

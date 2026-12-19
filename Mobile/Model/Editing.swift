@@ -189,6 +189,36 @@ extension RemoteClient {
         return CGPoint(x: max(20, centre.x - box.width / 2 + (left - box.minX)), y: max(20, centre.y - box.height / 2 + (top - box.minY)))
     }
 
+    /// Where to ask the Mac for a new card: the middle of its title bar, at its own size. It is worked out from where
+    /// the card is to be drawn here, at a point or in the middle of what is on screen: beside an agent on its
+    /// summary, a card is drawn along from where the flow has it.
+    private func placeForNew(_ kind: CardKind, at point: CGPoint?, in flow: Flow) -> CGPoint {
+        let titleHeight = CanvasGeometry.titleHeight
+        let new = Card.make(kind: kind, name: "x", x: 0, y: 0)
+        // A new agent is drawn compact, on its summary.
+        let width = kind == .agent ? ShownLayout.compactAgent.width : new.width
+        guard let layout = canvas.view?.content.layout else { return point ?? CGPoint(x: 400, y: 300) }
+        let middle = point ?? TouchEdit.placeForNewCard(kind, centre: canvas.view?.middleOfWhatShows ?? CGPoint(x: 400, y: 300),
+                                                        taken: Array(layout.frames.values), titleHeight: titleHeight)
+        let corner = CGPoint(x: max(20, middle.x - width / 2), y: max(20, middle.y - titleHeight / 2))
+        let go = layout.travel(of: [new], lead: new.id, drawnAt: corner, in: flow)
+        return CGPoint(x: go.width + new.width / 2, y: go.height + titleHeight / 2)
+    }
+
+    /// Where to ask for pasted cards, the left and top edges of them all, so the leftmost is drawn at a point.
+    private func placeForPasted(_ fragment: FlowFragment, drawnAt point: CGPoint, in flow: Flow) -> CGPoint {
+        guard let layout = canvas.view?.content.layout, let lead = fragment.cards.min(by: { ($0.x, $0.y) < ($1.x, $1.y) }),
+              let top = fragment.cards.map(\.y).min() else { return point }
+        // Told apart from the cards they were copied from, which may still be here.
+        let copies = fragment.cards.map { card in
+            var card = card
+            card.id = "pasted " + card.id
+            return card
+        }
+        let go = layout.travel(of: copies, lead: "pasted " + lead.id, drawnAt: CGPoint(x: point.x, y: point.y + lead.y - top), in: flow)
+        return CGPoint(x: lead.x + go.width, y: point.y)
+    }
+
     /// Does one thing that was asked for, and waits for the Mac. Returns nil when it was done, or is being
     /// asked about first, and otherwise why it wasn't: the Mac's own words, which also go in the notice
     /// over the canvas. `confirmed` is true once the person has said yes to what is asked first.
@@ -211,15 +241,14 @@ extension RemoteClient {
             return await perform(command: .deleteItems(flowID: flowID, cardIDs: ids, linkIDs: []))
         case .paste(let point):
             guard let fragment = edit.clipboard else { return Self.nothingToPaste }
-            let at = point ?? Self.pastePlace(fragment, around: canvas.view?.middleOfWhatShows ?? CGPoint(x: 400, y: 300))
+            let drawn = point ?? Self.pastePlace(fragment, around: canvas.view?.middleOfWhatShows ?? CGPoint(x: 400, y: 300))
+            let at = placeForPasted(fragment, drawnAt: drawn, in: flow)
             return await adding(to: flow) { await perform(command: .paste(flowID: flowID, fragment: fragment, at: RemotePoint(x: at.x, y: at.y))) }
         case .selectAll:
             canvas.select(.of(Set(flow.cards.map(\.id))))
             return nil
         case .addRole(let roleID, let point):
-            let taken = flow.cards.map(CanvasGeometry.frame(of:))
-            let place = point ?? TouchEdit.placeForNewCard(.agent, centre: canvas.view?.middleOfWhatShows ?? CGPoint(x: 400, y: 300), taken: taken,
-                                                           titleHeight: CanvasGeometry.titleHeight)
+            let place = placeForNew(.agent, at: point, in: flow)
             return await adding(to: flow) { await perform(command: .addRoleCard(flowID: flowID, roleID: roleID, x: place.x, y: place.y)) }
         case .press(let press):
             self.press(press)
@@ -244,9 +273,7 @@ extension RemoteClient {
             return nil
 
         case .add(let kind, let point):
-            let taken = flow.cards.map(CanvasGeometry.frame(of:))
-            let place = point ?? TouchEdit.placeForNewCard(kind, centre: canvas.view?.middleOfWhatShows ?? CGPoint(x: 400, y: 300), taken: taken,
-                                                           titleHeight: CanvasGeometry.titleHeight)
+            let place = placeForNew(kind, at: point, in: flow)
             return await adding(to: flow) { await perform(command: .addCard(flowID: flowID, kind: kind, x: place.x, y: place.y)) }
         case .duplicate(let ids):
             return await adding(to: flow) { await perform(command: .duplicate(flowID: flowID, cardIDs: ids)) }
