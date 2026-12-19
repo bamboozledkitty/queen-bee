@@ -503,6 +503,8 @@ final class AppServices {
         // A test copy opens the scratch folders it is told to without asking, and remembers them only while it runs.
         if TestHarness.isEnabled {
             trustedWhileTesting.insert(path)
+            // As if "Trust and Open" had been pressed below, for a check of what follows from it.
+            if ProcessInfo.processInfo.environment["QB_ASK_TRUST"] == "agreed" { FolderTrust.noteAgreed(to: root) }
             return true
         }
         var trusted = Set(UserDefaults.standard.stringArray(forKey: Self.trustedKey) ?? [])
@@ -511,11 +513,12 @@ final class AppServices {
         if flows.contains(where: { $0.pathExtension == "json" }) {
             let alert = NSAlert()
             alert.alertStyle = .warning
-            alert.messageText = "Trust the flows in “\(root.lastPathComponent)”?"
-            alert.informativeText = "This folder already has Queen Bee flows in it. Opening them starts Claude Code agents that follow the instructions saved in those files, with the permissions those files give them. Only continue if you trust where this folder came from."
+            alert.messageText = "Trust the files and flows in “\(root.lastPathComponent)”?"
+            alert.informativeText = "This folder already has Queen Bee flows in it. Opening them starts Claude Code agents that follow the instructions saved in those files, with the permissions those files give them. Claude Code is told you trust the folder too, so files in it can run commands on your Mac without asking. Only continue if you trust where this folder came from."
             alert.addButton(withTitle: "Cancel")
             alert.addButton(withTitle: "Trust and Open")
             guard alert.runModal() == .alertSecondButtonReturn else { return false }
+            FolderTrust.noteAgreed(to: root)
         }
         trusted.insert(path)
         UserDefaults.standard.set(trusted.sorted(), forKey: Self.trustedKey)

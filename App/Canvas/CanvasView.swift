@@ -1108,6 +1108,10 @@ final class CanvasView: NSView, NSGestureRecognizerDelegate {
         let covered = AppServices.shared.canvasObstruction, zoom = scrollView.magnification
         return ["magnification": .number(Double(zoom)), "x": .number(Double(r.minX)), "y": .number(Double(r.minY)),
                 "width": .number(Double(r.width)), "height": .number(Double(r.height)),
+                // Where each card is drawn, and whether its view is really there.
+                "cards": .object(Dictionary(uniqueKeysWithValues: shownFlow.cards.map { card in
+                    (card.name, ["x": .number(card.x), "y": .number(card.y), "isThere": .bool(cardViews[card.id]?.frame == CardView.frame(for: card))])
+                })),
                 // The part of the canvas the floating panels leave in view, left to right.
                 "clearFrom": .number(Double(r.minX + covered.left / zoom)), "clearTo": .number(Double(r.maxX - covered.right / zoom))]
     }

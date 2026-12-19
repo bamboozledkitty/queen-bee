@@ -265,6 +265,20 @@ final class FlowController: ToolHost {
     @ObservationIgnored private var hasReadGitForDevice = false
     /// The flow is asking where it should work, the first time it opens. Its agents wait for the answer.
     var asksForWorkplace = false
+    /// True while the person is being asked whether they trust the project's folder. Its agents wait for the answer.
+    private(set) var asksForTrust = false
+    private var isWaitingToStart: Bool { asksForWorkplace || asksForTrust }
+    /// What a run, a device or anyone else asking for an agent is told until then.
+    static let trustFirst = "Say on your Mac whether you trust this project's folder first."
+
+    /// Holds a run while the folder is looked up, which takes a moment. Why it can't begin, if the person is being asked.
+    private func waitForTrust() async -> String? {
+        while asksForTrust {
+            if project.isAskingForTrust { return Self.trustFirst }
+            try? await Task.sleep(for: .milliseconds(50))
+        }
+        return nil
+    }
     /// The person said "Not now" to that question: it isn't asked again until the app is next opened.
     @ObservationIgnored private var workplaceDeferred = false
     /// The folder each session was started in, by card id, with the orchestrator under its key.
@@ -796,6 +810,15 @@ final class FlowController: ToolHost {
         heldBack.removeAll()
         Task {
             while services.environment == nil { try? await Task.sleep(for: .milliseconds(100)) }
+            // A new project's folder is asked about once, here, rather than by every agent in its own terminal. Only for
+            // the flow on screen: one a device or another flow opens has nobody at the Mac to ask.
+            // Nor for one a run has already started agents in: those have asked for themselves.
+            if services.current === self, !isRunning, !isStartingRun {
+                asksForTrust = true
+                if let problem = await project.settleTrust() { append(problem, kept: true) }
+                asksForTrust = false
+                guard isOpen else { return }
+            }
             // The first time a flow opens in a repository, it asks where it works before any agent starts.
             git = await Git.info(at: project.root)
             if shouldAskForWorkplace {
@@ -816,7 +839,7 @@ final class FlowController: ToolHost {
         guard isOpen else { return open() }
         heldBack.removeAll()
         // Not before the person has said where the flow works.
-        if services.environment != nil, !asksForWorkplace { startMissingSessions() }
+        if services.environment != nil, !isWaitingToStart { startMissingSessions() }
     }
 
     /// True when the flow is open and has an agent whose session is waiting to be asked for.
@@ -1743,6 +1766,8 @@ final class FlowController: ToolHost {
     }
 
     private func startMissingSessions() {
+        // An edit from a device can land while the person is still being asked: the answer starts them.
+        guard !isWaitingToStart else { return }
         for card in flow.cards where card.kind == .agent && !heldBack.contains(card.id) && session(forCard: card.id).state == .notStarted {
             startSession(forCard: card.id)
         }
@@ -1755,6 +1780,7 @@ final class FlowController: ToolHost {
         guard let index = flow.cards.firstIndex(where: { $0.id == id }), flow.cards[index].kind == .agent else { return }
         // Asked for by name, so it is no longer waiting to be.
         heldBack.remove(id)
+        guard !asksForTrust else { return }
         // The id ends up on the command line and in a file name, so one from a flow file has to be a real id.
         if flow.cards[index].sessionID.flatMap(UUID.init(uuidString:)) == nil { flow.cards[index].sessionID = UUID().uuidString.lowercased() }
         let folder = ClaudeLauncher.folder(for: flow.cards[index], projectRoot: project.root, workRoot: workRoot)
@@ -1781,7 +1807,7 @@ final class FlowController: ToolHost {
     }
 
     func startOrchestrator() {
-        guard let environment = services.environment else { return }
+        guard !asksForTrust, let environment = services.environment else { return }
         if flow.orchestratorSessionID.flatMap(UUID.init(uuidString:)) == nil { flow.orchestratorSessionID = UUID().uuidString.lowercased() }
         var start = ClaudeLauncher.transcriptStart(for: flow.orchestratorSessionID!, in: workRoot.path)
         // The project folder may have moved since the conversation began, or moved back: bring the latest along.
@@ -1823,7 +1849,7 @@ final class FlowController: ToolHost {
     }
 
     /// Whether the toolbar's Restart can do anything: the flow's sessions are up, not waiting on where it works.
-    var canRestartAgents: Bool { isOpen && services.environment != nil && !asksForWorkplace }
+    var canRestartAgents: Bool { isOpen && services.environment != nil && !isWaitingToStart }
 
     /// Every agent, and the orchestrator unless it is left out. A new agent that hasn't been started yet is left
     /// waiting, as it was.
@@ -1877,6 +1903,7 @@ final class FlowController: ToolHost {
     /// it was done, otherwise why not, in words the device shows. The Mac has already checked that the device may control.
     func restartAgents(_ which: RemoteRestart, byDevice name: String) -> String? {
         guard canRestartAgents else {
+            if asksForTrust { return Self.trustFirst }
             return asksForWorkplace ? "Choose where this flow works on your Mac first." : "This flow's agents can't be restarted just now."
         }
         switch restartPlan(which) {
@@ -2212,6 +2239,7 @@ final class FlowController: ToolHost {
     /// A rehearsal never joins a run that is going, and a real run asked for during a rehearsal stops it.
     func start(command: String? = nil, startCardID: String? = nil, levelsLeft given: Int? = nil, inside: Set<String> = [],
                note: String? = nil, rehearse: Bool = false, lentCopy: RehearsalState? = nil) async -> RunStart {
+        if let refusal = await waitForTrust() { return RunStart(began: false, status: refusal) }
         guard let engine = readyEngine() else { return RunStart(began: false, status: services.problem ?? "Claude Code isn't ready yet.") }
         if rehearse, isRunning || isStartingRun { return RunStart(began: false, status: Rehearsal.busyRefusal) }
         // Run is off while an earlier version is on show, but a schedule, the orchestrator or a device can still start
@@ -2286,6 +2314,7 @@ final class FlowController: ToolHost {
     }
 
     func start(from cardID: String, message: String, sender: String = "You", note: String? = nil) async -> RunStart {
+        if let refusal = await waitForTrust() { return RunStart(began: false, status: refusal) }
         guard let engine = readyEngine() else { return RunStart(began: false, status: services.problem ?? "Claude Code isn't ready yet.") }
         // A real run always wins over a rehearsal.
         await stopRehearsalForRealRun()
