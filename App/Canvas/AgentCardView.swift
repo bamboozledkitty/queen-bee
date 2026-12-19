@@ -334,9 +334,9 @@ final class AgentCardView: CardView {
         let above = max(0, content.bounds.height - foot)
         errorRow.frame = NSRect(x: 1, y: above, width: max(0, content.bounds.width - 2), height: foot)
         summary.frame = NSRect(x: 0, y: 0, width: content.bounds.width, height: above)
-        // The terminal is laid out for the card's own size whichever face shows, so the session's columns and
-        // rows stay put; on the summary it is hidden.
-        let ownContent = face == .terminal || ownSize == .zero
+        // The terminal is laid out for the card's own size whatever the card is drawn at: on its summary, with its
+        // settings open, or part-way between. So the session's columns and rows stay put.
+        let ownContent = ownSize == .zero
             ? content.bounds.size
             : CGSize(width: ownSize.width, height: max(0, ownSize.height - CanvasGeometry.titleHeight))
         let ownAbove = max(0, ownContent.height - foot)

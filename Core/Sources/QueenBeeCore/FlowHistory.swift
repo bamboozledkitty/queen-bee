@@ -42,14 +42,18 @@ public struct FlowHistory: Sendable {
     public init(folder: URL) { self.folder = folder }
 
     /// Every version, newest first, or only the newest `limit`. A file that can't be read is passed over.
-    public func versions(limit: Int? = nil) -> [FlowVersion] {
+    public func versions(limit: Int? = nil) -> [FlowVersion] { saved(limit: limit).map(\.version) }
+
+    /// The same, each with the name of the file it was read from. A version's own time is kept to the second, so its
+    /// file can't be named again from it.
+    private func saved(limit: Int? = nil) -> [(name: String, version: FlowVersion)] {
         let decoder = JSONDecoder()
         decoder.dateDecodingStrategy = .iso8601
-        var found: [FlowVersion] = []
+        var found: [(name: String, version: FlowVersion)] = []
         for name in fileNames() {
             if let limit, found.count >= limit { break }
             if let version = try? decoder.decode(FlowVersion.self, from: Data(contentsOf: folder.appendingPathComponent(name))) {
-                found.append(version)
+                found.append((name, version))
             }
         }
         return found
@@ -64,14 +68,15 @@ public struct FlowHistory: Sendable {
 
     /// Records `flow` as made by `author`. Nothing is written when it matches the newest version. It joins the
     /// newest version when that is by the same author and recent, and otherwise starts a new one.
+    /// - Parameter alone: always start a new one, as going back to an earlier version does, so the one left behind stays.
     @discardableResult
-    public func record(_ flow: Flow, by author: Author, at now: Date) throws -> FlowVersion? {
-        let all = versions(limit: 2)
+    public func record(_ flow: Flow, by author: Author, at now: Date, alone: Bool = false) throws -> FlowVersion? {
+        let files = saved(limit: 2), all = files.map(\.version)
         let newest = all.first
         if let newest, Self.comparable(newest.flow) == Self.comparable(flow) { return nil }
         // The first version is where the history starts from, so nothing joins it: the flow as it was before any
         // change stays to go back to.
-        let joins = all.count > 1 && newest.map { $0.author == author && now.timeIntervalSince($0.at) < Self.joinWithin } ?? false
+        let joins = !alone && all.count > 1 && newest.map { $0.author == author && now.timeIntervalSince($0.at) < Self.joinWithin } ?? false
         let base = joins ? (all.count > 1 ? all[1].flow : nil) : newest?.flow
         let summary = base.map { FlowChanges.between($0, flow).describe(old: $0, new: flow) } ?? "First version"
         let version = FlowVersion(id: Flow.newID(), at: now, author: author, summary: summary, flow: flow)
@@ -79,17 +84,20 @@ public struct FlowHistory: Sendable {
         let encoder = JSONEncoder()
         encoder.dateEncodingStrategy = .iso8601
         try encoder.encode(version).write(to: file(version), options: .atomic)
-        if joins, let newest { try? FileManager.default.removeItem(at: file(newest)) }
+        if joins { try? FileManager.default.removeItem(at: folder.appendingPathComponent(files[0].name)) }
         for name in fileNames().dropFirst(Self.limit) { try? FileManager.default.removeItem(at: folder.appendingPathComponent(name)) }
         return version
     }
 
     /// Removes versions made before `date`, keeping the newest whatever its age.
     public func prune(before date: Date) {
-        for version in versions().dropFirst() where version.at < date {
-            try? FileManager.default.removeItem(at: file(version))
+        for (name, version) in saved().dropFirst() where version.at < date {
+            try? FileManager.default.removeItem(at: folder.appendingPathComponent(name))
         }
     }
+
+    /// Removes every version, when the flow itself is deleted.
+    public func removeAll() { try? FileManager.default.removeItem(at: folder) }
 
     private func file(_ version: FlowVersion) -> URL {
         let stamp = String(format: "%015lld", Int64(version.at.timeIntervalSince1970 * 1000))

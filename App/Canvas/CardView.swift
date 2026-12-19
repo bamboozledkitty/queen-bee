@@ -515,7 +515,7 @@ class CardView: NSView, NSGestureRecognizerDelegate {
     override func menu(for event: NSEvent) -> NSMenu? {
         guard let controller = canvas?.controller else { return nil }
         // A right-click on a card outside the selection is about that card alone.
-        if !controller.selection.cardIDs.contains(card.id) { controller.select(.card(card.id)) }
+        if !controller.selection.cardIDs.contains(card.id) { controller.select(.card(card.id), toAnswer: false) }
         canvas?.takeFocus()
         let id = card.id
         let several = controller.selection.cardIDs.count > 1
@@ -544,7 +544,7 @@ class CardView: NSView, NSGestureRecognizerDelegate {
         }
         if !several, acceptsInput(card) {
             menu.addItem(menuItem("Run from Here…") { [weak controller] in
-                controller?.select(.card(id))
+                controller?.select(.card(id), toAnswer: false)
                 controller?.runFromCardID = id
             })
             menu.addItem(.separator())

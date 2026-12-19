@@ -779,6 +779,7 @@ final class FlowController: ToolHost {
         historyTask = nil
         scriptOutputs.removeAll()
         try? FileManager.default.removeItem(at: historyURL)
+        history.removeAll()
     }
 
     // MARK: Opening and closing
@@ -857,15 +858,19 @@ final class FlowController: ToolHost {
 
     // MARK: Editing
 
+    /// False, saying why, while an earlier version is on show.
+    private func mayChange() -> Bool {
+        guard previewVersion != nil else { return true }
+        banner = "You're looking at an earlier version. Go back to now, or restore it, to make changes."
+        return false
+    }
+
     /// Applies a change to a copy of the flow and keeps it only if it is valid. `name` is what
     /// the Edit menu calls it. Changes with the same `key` made close together undo as one.
     @discardableResult
     private func perform(_ name: String, key: String? = nil, undoable: Bool = true, _ body: (inout Flow) throws -> Void) -> Bool {
         // An old version on show can be looked at, not changed: Back to now or Restore first.
-        if previewVersion != nil {
-            banner = "You're looking at an earlier version. Go back to now, or restore it, to make changes."
-            return false
-        }
+        guard mayChange() else { return false }
         // A change of the person's own takes over from what the orchestrator did: its marks go.
         if !isUndoingOrchestrator { orchestratorBefore = nil }
         lastAuthor = .person
@@ -920,7 +925,7 @@ final class FlowController: ToolHost {
     func undo() {
         if let text = NSApp.keyWindow?.firstResponder as? NSTextView, text.undoManager?.canUndo == true {
             text.undoManager?.undo()
-        } else if undoManager.canUndo {
+        } else if undoManager.canUndo, mayChange() {
             asking { undoManager.undo() } putBack: { undoManager.redo() }
         }
     }
@@ -928,7 +933,7 @@ final class FlowController: ToolHost {
     func redo() {
         if let text = NSApp.keyWindow?.firstResponder as? NSTextView, text.undoManager?.canRedo == true {
             text.undoManager?.redo()
-        } else if undoManager.canRedo {
+        } else if undoManager.canRedo, mayChange() {
             asking { undoManager.redo() } putBack: { undoManager.undo() }
         }
     }
@@ -1042,6 +1047,8 @@ final class FlowController: ToolHost {
         // An agent a device's Undo brings back is not started for it, any more than one it adds.
         if undoingForDevice { holdBackAgents(in: back, newSince: current) }
         lastUndo = nil
+        // What is put back may be the person's own work, which must not be marked as the orchestrator's.
+        orchestratorBefore = nil
         flow = back
         undoManager.registerUndo(withTarget: self) { $0.restore(current, name) }
         undoManager.setActionName(name)
@@ -1108,13 +1115,14 @@ final class FlowController: ToolHost {
         if isOpen, services.environment != nil { startMissingSessions() }
     }
 
-    func select(_ new: Selection) {
+    /// - Parameter toAnswer: false for a right-click, whose menu is about the card and not the question its agent is asking.
+    func select(_ new: Selection, toAnswer: Bool = true) {
         // An earlier version on show is only looked at.
         if previewVersion != nil, new != .none { return }
         // An agent waiting on the person is answered in its terminal, so going to it shows the terminal and gives
         // it the keyboard, rather than opening its settings over the question. This covers every way there: a
         // click, the needs-you pill, a notification, the run's line of stops.
-        if case .card(let id) = new, isWaitingForAnswer(id) {
+        if toAnswer, case .card(let id) = new, isWaitingForAnswer(id) {
             if selection != .none { selection = .none }
             // Not pinned: the terminal is open while the agent waits and while the person types in it, and folds
             // back to the summary once both are over.
@@ -1131,12 +1139,14 @@ final class FlowController: ToolHost {
 
     /// Shift-click: adds a card to what is selected, or takes it out.
     func toggleSelection(_ id: String) {
+        guard previewVersion == nil else { return }
         var ids = selection.cardIDs
         if ids.contains(id) { ids.remove(id) } else { ids.insert(id) }
         selection = .of(ids)
     }
 
     func selectAll() {
+        guard previewVersion == nil else { return }
         selection = .of(Set(flow.cards.map(\.id)))
     }
 
@@ -1170,7 +1180,7 @@ final class FlowController: ToolHost {
     /// The arrow keys: moves what is selected by a step.
     func nudgeSelection(dx: Double, dy: Double) {
         let ids = selection.cardIDs
-        guard !ids.isEmpty else { return }
+        guard !ids.isEmpty, mayChange() else { return }
         let old = flow
         let moving = flow.cards.filter { ids.contains($0.id) }
         guard let left = moving.map(\.x).min(), let top = moving.map(\.y).min() else { return }
@@ -1403,7 +1413,8 @@ final class FlowController: ToolHost {
         }
     }
 
-    func saveNow() {
+    /// `alone` keeps the save as a version of its own, whatever came just before it.
+    func saveNow(alone: Bool = false) {
         saveTask?.cancel()
         do {
             try project.store.save(flow, to: fileURL)
@@ -1412,7 +1423,7 @@ final class FlowController: ToolHost {
         }
         // Each save is kept as a version, joined with the last one when it is the same author's and close behind.
         // A history that can't be written doesn't stop the flow being saved.
-        try? history.record(flow, by: lastAuthor, at: .now)
+        try? history.record(flow, by: lastAuthor, at: .now, alone: alone)
         // What comes next is the person's unless the orchestrator or a device says otherwise.
         lastAuthor = .person
     }
@@ -1451,10 +1462,12 @@ final class FlowController: ToolHost {
 
     /// Makes an earlier version the flow again. It can be undone, and the version left behind stays in the history.
     func restore(_ version: FlowVersion) {
+        let back = Self.keepingWhatIsNow(version.flow, from: flow)
+        guard mayStop(busyAgents(removedGoingFrom: flow, to: back), doing: "Restore Version") else { return }
         saveNow()
         previewVersion = nil
-        _ = perform("Restore Version") { flow in flow = Self.keepingSessions(version.flow, from: flow) }
-        saveNow()
+        _ = perform("Restore Version") { $0 = back }
+        saveNow(alone: true)
         loadVersions()
     }
 
@@ -1537,11 +1550,11 @@ final class FlowController: ToolHost {
     func undoOrchestratorChange(ofCard id: String) {
         guard let before = orchestratorBefore else { return }
         let name = flow.card(id)?.name ?? before.card(id)?.name ?? "card"
+        let back = Self.keepingWhatIsNow(flow.reverting(card: id, to: before), from: flow)
+        guard mayStop(busyAgents(removedGoingFrom: flow, to: back), doing: "Undo the Change") else { return }
         isUndoingOrchestrator = true
         defer { isUndoingOrchestrator = false }
-        _ = perform("Undo the Orchestrator's Change to \(name)") { flow in
-            flow = Self.keepingSessions(flow.reverting(card: id, to: before), from: flow)
-        }
+        _ = perform("Undo the Orchestrator's Change to \(name)") { $0 = back }
         if orchestratorChanges.isEmpty { orchestratorBefore = nil }
     }
 
@@ -1549,20 +1562,20 @@ final class FlowController: ToolHost {
     func undoOrchestratorChanges() {
         guard let before = orchestratorBefore else { return }
         let changes = orchestratorChanges
+        var back = flow
+        for id in changes.added.union(changes.changed).union(changes.removed) { back = back.reverting(card: id, to: before) }
+        // Links it changed between cards it didn't touch go back too.
+        for id in changes.links {
+            back.links.removeAll { $0.id == id }
+            if let old = before.links.first(where: { $0.id == id }), back.card(old.from) != nil, back.card(old.to) != nil {
+                back.links.append(old)
+            }
+        }
+        back = Self.keepingWhatIsNow(back, from: flow)
+        guard mayStop(busyAgents(removedGoingFrom: flow, to: back), doing: "Undo the Changes") else { return }
         isUndoingOrchestrator = true
         defer { isUndoingOrchestrator = false }
-        _ = perform("Undo the Orchestrator's Changes") { flow in
-            var back = flow
-            for id in changes.added.union(changes.changed).union(changes.removed) { back = back.reverting(card: id, to: before) }
-            // Links it changed between cards it didn't touch go back too.
-            for id in changes.links {
-                back.links.removeAll { $0.id == id }
-                if let old = before.links.first(where: { $0.id == id }), back.card(old.from) != nil, back.card(old.to) != nil {
-                    back.links.append(old)
-                }
-            }
-            flow = Self.keepingSessions(back, from: flow)
-        }
+        _ = perform("Undo the Orchestrator's Changes") { $0 = back }
         orchestratorBefore = nil
     }
 
@@ -1570,9 +1583,10 @@ final class FlowController: ToolHost {
     func keepOrchestratorChanges() { orchestratorBefore = nil }
 
     /// `flow` with the sessions the app has started since kept, so putting a card back doesn't cut its agent's
-    /// conversation loose.
-    private static func keepingSessions(_ flow: Flow, from now: Flow) -> Flow {
+    /// conversation loose. Where the flow works is kept as well: as with Undo, going back never moves it.
+    private static func keepingWhatIsNow(_ flow: Flow, from now: Flow) -> Flow {
         var flow = flow
+        flow.workplace = now.workplace
         flow.orchestratorSessionID = now.orchestratorSessionID
         for i in flow.cards.indices {
             if let session = now.card(flow.cards[i].id)?.sessionID { flow.cards[i].sessionID = session }
@@ -1626,6 +1640,7 @@ final class FlowController: ToolHost {
                 throw FlowError.invalid("A \(kind.label) card can't go on a link: it has to take a message in and pass one on.")
             }
             made = flow.cards.last?.id
+            if let made { try flow.updateCard(made, patch: Self.newCardPatch(for: kind)) }
         }
         if done, let made { select(.card(made)) }
     }
@@ -3396,7 +3411,8 @@ final class FlowController: ToolHost {
     private func takeUnseen(_ copy: Flow, from device: String?, undo name: String, key: String?, within window: TimeInterval = 1.5) {
         let old = flow
         // The orchestrator's changes are marked on the canvas until the person makes one of their own.
-        if device == nil, orchestratorBefore == nil { orchestratorBefore = old }
+        // What a device changes is the person's, so it takes over from what the orchestrator did, as an edit here does.
+        if device != nil { orchestratorBefore = nil } else if orchestratorBefore == nil { orchestratorBefore = old }
         lastAuthor = device.map { .device($0) } ?? .orchestrator
         if device != nil { holdBackAgents(in: copy, newSince: old) }
         flow = copy

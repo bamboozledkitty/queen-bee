@@ -443,7 +443,7 @@ final class CanvasView: NSView, NSGestureRecognizerDelegate {
                 link.add(to: .main, forMode: .common)
                 ticker = link
             }
-        } else if !sameFlow || own != lastOwnFrames {
+        } else if !sameFlow || own != lastOwnFrames || layout != shownLayout {
             endTween()
         }
     }
@@ -465,10 +465,18 @@ final class CanvasView: NSView, NSGestureRecognizerDelegate {
         if tween.isDone(at: now) { endTween() }
     }
 
+    /// Ends the movement with every card where it was going. A card the next sync finds unchanged isn't placed
+    /// again, so one left part-way would stay there.
     private func endTween() {
         ticker?.invalidate()
         ticker = nil
+        guard tween != nil else { return }
         tween = nil
+        for card in shownFlow.cards {
+            guard let view = cardViews[card.id] else { continue }
+            let frame = CardView.frame(for: card)
+            if view.frame != frame { view.frame = frame }
+        }
     }
 
     /// Zooms so all of `ids` are in view.
