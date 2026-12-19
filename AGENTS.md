@@ -87,6 +87,10 @@ Don't describe a capability anywhere else: not in the orchestrator's prompt in `
 - Signing for a real device reads a team id and bundle id from `Mobile/Local.xcconfig`, which git ignores. Never put a team id in `Mobile/Config.xcconfig` or `project.yml`.
 - The app's version lives in `Mobile/Config.xcconfig`, not `project.yml`.
 
+## Code from other projects
+
+Queen Bee is MIT. Never copy code from a project under a different licence, even a few lines. [OpenBot](https://github.com/nightly-labs/openbot) is under the PolyForm Noncommercial License, and some of Queen Bee's flow view takes ideas from it. Read such a project to understand how something behaves, then write it from scratch from Queen Bee's own code and design system: none of its source, numbers, strings or file layout, copied or lightly reworded.
+
 ## Don't, unless asked
 
 - Run `scripts/release.sh`, change version numbers, or edit `appcast.xml`.
