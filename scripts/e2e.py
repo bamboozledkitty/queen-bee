@@ -3711,6 +3711,17 @@ def scenario_editing():
         check("beside an agent on its summary, a card drawn moved along is dragged from where it is drawn, and moves by as much as the finger",
               was.get("x", 1800) < 1800 and moved(s) and shown_card(s, "Writer").get("face") == "summary", f"{was} then {shown_card(s, 'Sent')}")
 
+        off = lambda s: abs(shown_card(s, "Sent").get("x", 0) - was.get("x", 0)) < 1e-6 and abs(shown_card(s, "Sent").get("y", 0) - (was.get("y", 0) + 900)) < 1e-6
+        s = play("edit:on;snap:off;move:Sent:0,900", *on, summary=True, also=lambda s: off(s) and edit(s).get("overlay") is None)
+        check("dragged off the agent's rows it stays under the finger, and is there once the Mac has it", off(s) and edit(s).get("overlay") is None,
+              f"{was} then {shown_card(s, 'Sent')}")
+        writer = shown_card(s, "Writer")
+        here = len(names(s))
+        x = writer.get("x", 0) + writer.get("width", 0) + 200
+        s = play(f"edit:on;add:end:{x:g},{writer.get('y', 0) + 60:g}", *on, summary=True, also=lambda s: len(names(s)) == here + 1)
+        new = (s.get("canvas") or {}).get("cards", [{}])[-1]
+        check("a card added at a point beside it is drawn with its title under that point", abs(new.get("x", 0) + new.get("width", 0) / 2 - x) < 1, f"{x} {new}")
+
         # Off, which is how it always starts.
         s = play("down:title/Both ready;down:grip/Both ready;down:port/Both ready;hold:Both ready;tap:Both ready", *on, "-qbZoomCard", "Both ready", "-qbZoom", "0.8")
         e = edit(s)
