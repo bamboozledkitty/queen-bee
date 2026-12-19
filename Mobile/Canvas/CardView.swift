@@ -258,6 +258,14 @@ class CardView: UIView {
         overviewDetail.text = [said, count].compactMap { $0 }.joined(separator: " · ")
         speak()
         restyle(animated: !isFirst)
+        // A card the run on show didn't reach steps back, so the way it did go reads at a glance.
+        if !isDrawingIn, alpha != restingAlpha {
+            if isFirst || !Theme.Motion.isAllowed { alpha = restingAlpha } else {
+                UIView.animate(withDuration: Theme.Motion.standardDuration, delay: 0, options: [.beginFromCurrentState, .allowUserInteraction]) {
+                    self.alpha = self.restingAlpha
+                }
+            }
+        }
         // A card that only moved keeps its size, so nothing would lay it out again by itself.
         setNeedsLayout()
     }
@@ -320,6 +328,7 @@ class CardView: UIView {
             parts.append(runCount == 1 ? "The run passed through once" : "The run passed through \(runCount) times")
         }
         if let warning = context.warning { parts.append(warning) }
+        if context.isUntaken { parts.append("The run didn't come this way") }
         accessibilityValue = parts.joined(separator: ". ")
         accessibilityTraits = context.isSelected ? [.button, .selected] : .button
     }
@@ -503,6 +512,9 @@ class CardView: UIView {
         layoutContent()
     }
 
+    /// Whether the card can be resized by its corner now. An agent on its summary is drawn compact, so it can't.
+    var isResizable: Bool { true }
+
     /// Extra badges a subclass shows in the title bar, right to left after the run badge.
     var titleAccessories: [BadgeLabel] { [] }
 
@@ -529,6 +541,8 @@ class CardView: UIView {
         }
         if context.isSelected { return (Theme.select, DS.Stroke.focus) }
         if context.mark.failed { return (Theme.failInk, Theme.Stroke.link) }
+        // A card wired so that a run would get stuck there.
+        if context.warning != nil { return (Theme.failInk, Theme.Stroke.link) }
         if context.isLive { return (Theme.live, Theme.Stroke.link) }
         return (Theme.outline, Theme.Stroke.card)
     }
@@ -544,6 +558,7 @@ class CardView: UIView {
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         grip.strokeColor = Theme.inkSecondary.cg(in: self)
+        grip.isHidden = !isResizable
         CATransaction.commit()
     }
 
@@ -570,11 +585,19 @@ class CardView: UIView {
         guard Theme.Motion.isAllowed else { return }
         alpha = 0
         transform = CGAffineTransform(scaleX: 0.96, y: 0.96)
+        isDrawingIn = true
         UIView.animate(withDuration: Theme.Motion.standardDuration, delay: 0, options: [.curveEaseOut]) {
-            self.alpha = 1
+            self.alpha = self.restingAlpha
             self.transform = .identity
+        } completion: { _ in
+            self.isDrawingIn = false
+            self.alpha = self.restingAlpha
         }
     }
+
+    /// How opaque the card is when nothing is moving it: faded when the run on show didn't reach it.
+    var restingAlpha: CGFloat { context.isUntaken ? DS.Emphasis.dimmed : 1 }
+    private var isDrawingIn = false
 }
 
 /// One named output of a card: its name and how many times the run has left by it. The output taken last is
@@ -692,6 +715,70 @@ final class LogicCardView: CardView {
     }
 }
 
+/// A small word on an agent's summary: its model, effort or permission mode, as Claude Code writes it.
+final class SettingChip: UIView {
+    private let label = UILabel()
+
+    init() {
+        super.init(frame: .zero)
+        isUserInteractionEnabled = false
+        backgroundColor = Theme.barHover
+        layer.cornerRadius = Theme.Radius.badge
+        label.font = Theme.mono(Theme.Size.figure)
+        label.textColor = Theme.inkSecondary
+        addSubview(label)
+    }
+
+    @available(*, unavailable) required init?(coder: NSCoder) { fatalError() }
+
+    var text: String {
+        get { label.text ?? "" }
+        set { label.text = newValue }
+    }
+
+    var wanted: CGSize {
+        let size = label.intrinsicContentSize
+        return CGSize(width: ceil(size.width) + DS.Space.tight * 2, height: ceil(size.height) + DS.Space.xxs * 2)
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        label.frame = bounds.insetBy(dx: DS.Space.tight, dy: DS.Space.xxs)
+    }
+}
+
+/// A quiet button drawn on a card that only changes what this device shows, so it is there whether or not this
+/// device may control the Mac: Terminal on an agent's summary, Summary over its open terminal.
+final class CardLinkButton: UIView {
+    private let label = UILabel()
+
+    init(title: String, symbol: String?) {
+        super.init(frame: .zero)
+        isUserInteractionEnabled = false
+        let text = NSMutableAttributedString()
+        if let symbol, let image = UIImage(systemName: symbol, withConfiguration: UIImage.SymbolConfiguration(pointSize: 9, weight: .semibold)) {
+            text.append(NSAttributedString(attachment: NSTextAttachment(image: image.withTintColor(Theme.inkSecondary, renderingMode: .alwaysOriginal))))
+            text.append(NSAttributedString(string: " "))
+        }
+        text.append(NSAttributedString(string: title))
+        label.attributedText = text
+        label.font = Theme.cardLabel()
+        label.textColor = Theme.inkSecondary
+        label.textAlignment = .center
+        addSubview(label)
+        layer.cornerRadius = Theme.Radius.card
+    }
+
+    @available(*, unavailable) required init?(coder: NSCoder) { fatalError() }
+
+    var wanted: CGFloat { ceil(label.intrinsicContentSize.width) + 12 }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        label.frame = bounds
+    }
+}
+
 /// An agent's card: its session's state beside the name, and the place its terminal goes under the title.
 /// The Mac's `AgentCardView`. Its Start button is here when this device may control the Mac, and a line
 /// saying where to start it when it may not. The "restart to apply" badge isn't: only the Mac knows which
@@ -700,6 +787,8 @@ final class AgentCardView: CardView {
     private let stateBadge = BadgeLabel()
     /// What the session cost in the run on show.
     private let costBadge = BadgeLabel()
+    /// Its settings have changed since its session started, and take effect when it restarts, as on the Mac.
+    private let restartBadge = BadgeLabel()
     /// Where the terminal goes, in the terminal's own background colour.
     let terminalHolder = UIView()
     /// Stands where the Mac has its Start button, while no session is running.
@@ -715,6 +804,21 @@ final class AgentCardView: CardView {
     private let browserRule = UIView()
     /// The Error output's row at the card's foot, below the terminal, as on the Mac.
     private let errorRow = PortRowView()
+    /// The card's usual face, in place of the terminal: how the agent is set up, what it was asked to do, and the
+    /// start of what it last passed on. Talking to it happens in its terminal.
+    private let summary = UIView()
+    private let chips = [SettingChip(), SettingChip(), SettingChip()]
+    private let instructionsLabel = UILabel()
+    private let replyLabel = UILabel()
+    private let terminalButton = CardLinkButton(title: "Terminal", symbol: "terminal")
+    /// Above an open terminal: why it is open, and the way back to the summary.
+    private let strip = UIView()
+    private let reasonLabel = UILabel()
+    private let summaryButton = CardLinkButton(title: "Summary", symbol: nil)
+    /// The room the strip takes above the terminal, kept on both faces, so the terminal's place is the same size whichever shows.
+    static let stripHeight: CGFloat = CardButtonView.height + 4
+    /// The face on show now.
+    var face: CardFace { context.face }
 
     override var overviewText: String { stateText }
 
@@ -741,11 +845,14 @@ final class AgentCardView: CardView {
     var onExpand: (() -> Void)?
     /// Opens the card's browser full screen, for VoiceOver, which can't reach the mark at the end of its bar.
     var onExpandBrowser: (() -> Void)?
+    /// Opens the terminal on the card, or folds it back to the summary, for VoiceOver, which can't reach Terminal or Summary.
+    var onFace: ((_ open: Bool) -> Void)?
 
     override init(card: Card) {
         super.init(card: card)
         titleBar.addSubview(stateBadge)
         titleBar.addSubview(costBadge)
+        titleBar.addSubview(restartBadge)
         terminalHolder.backgroundColor = Theme.terminal
         terminalHolder.clipsToBounds = true
         content.addSubview(terminalHolder)
@@ -763,6 +870,43 @@ final class AgentCardView: CardView {
         browserRule.isHidden = true
         content.addSubview(browserRule)
         content.addSubview(errorRow)
+
+        instructionsLabel.font = Theme.cardLabel(Theme.Size.label, .regular)
+        instructionsLabel.numberOfLines = 2
+        instructionsLabel.lineBreakMode = .byTruncatingTail
+        replyLabel.font = UIFont.italicSystemFont(ofSize: Theme.Size.label)
+        replyLabel.textColor = Palette.textFaint.platform
+        replyLabel.lineBreakMode = .byTruncatingTail
+        chips.forEach(summary.addSubview)
+        summary.addSubview(instructionsLabel)
+        summary.addSubview(replyLabel)
+        summary.addSubview(terminalButton)
+        content.addSubview(summary)
+        reasonLabel.font = Theme.cardLabel(Theme.Size.label, .regular)
+        reasonLabel.textColor = Palette.textFaint.platform
+        reasonLabel.lineBreakMode = .byTruncatingTail
+        strip.addSubview(reasonLabel)
+        strip.addSubview(summaryButton)
+        content.addSubview(strip)
+    }
+
+    /// Where a tap on Terminal or Summary lands, in the canvas's own points, given a finger's width on screen
+    /// whatever the zoom, and whether it opens the terminal or folds it back. Nil when neither is on show.
+    func faceTarget(zoom: CGFloat) -> (opens: Bool, reach: CGRect)? {
+        guard !isHidden, zoom >= Self.overviewBelow, card.kind == .agent else { return nil }
+        let button: UIView
+        if face == .summary, !terminalButton.isHidden { button = terminalButton }
+        else if face == .terminal, !strip.isHidden, !summaryButton.isHidden { button = summaryButton }
+        else { return nil }
+        let drawn = button.convert(button.bounds, to: content).offsetBy(dx: card.x, dy: card.y + CanvasGeometry.titleHeight)
+        let least = Theme.Touch.target / max(zoom, 0.01)
+        return (button === terminalButton, drawn.insetBy(dx: min(0, (drawn.width - least) / 2), dy: min(0, (drawn.height - least) / 2)))
+    }
+
+    /// What the summary says, for a test to read.
+    var summaryShown: [String: Any] {
+        ["chips": chips.filter { !$0.isHidden }.map(\.text), "instructions": instructionsLabel.text ?? "",
+         "reply": replyLabel.text ?? "", "reason": reasonLabel.text ?? "", "canFold": !summaryButton.isHidden]
     }
 
     /// Where a tap opens the card's browser full screen, in the canvas's own points, or nil when it has none.
@@ -783,7 +927,8 @@ final class AgentCardView: CardView {
         if hadPage != page { refreshSpoken() }
     }
 
-    override var titleAccessories: [BadgeLabel] { [stateBadge, costBadge] }
+    override var titleAccessories: [BadgeLabel] { [stateBadge, restartBadge, costBadge] }
+    override var isResizable: Bool { face == .terminal }
     override var titleTrailing: CGFloat { expandIcon.isHidden ? 8 : 8 + Self.expandSize + 6 }
 
     /// Where a tap opens the terminal full screen, in the canvas's own points, or nil when there is no
@@ -814,7 +959,18 @@ final class AgentCardView: CardView {
     }
 
     override var extraActions: [UIAccessibilityCustomAction] {
-        (terminal == nil ? [] : [UIAccessibilityCustomAction(name: "Open the terminal full screen") { [weak self] _ in
+        let face: [UIAccessibilityCustomAction] = switch context.face {
+        case .summary: [UIAccessibilityCustomAction(name: "Show its terminal on the card") { [weak self] _ in
+            self?.onFace?(true)
+            return self?.onFace != nil
+        }]
+        case .terminal where context.canFold: [UIAccessibilityCustomAction(name: "Back to the summary") { [weak self] _ in
+            self?.onFace?(false)
+            return self?.onFace != nil
+        }]
+        case .terminal: []
+        }
+        return face + (terminal == nil ? [] : [UIAccessibilityCustomAction(name: "Open the terminal full screen") { [weak self] _ in
             self?.onExpand?()
             return self?.onExpand != nil
         }]) + (browserHalf == nil ? [] : [UIAccessibilityCustomAction(name: "Open the browser full screen") { [weak self] _ in
@@ -838,10 +994,25 @@ final class AgentCardView: CardView {
         stateText = asked ?? (isWaiting ? "waiting" : state.label.lowercased())
         stateBadge.set(stateText, tone: asked == nil ? tone : .live)
         costBadge.set(context.cost ?? "", tone: .plain)
+        restartBadge.set(context.needsRestart ? "restart to apply" : "", tone: .live)
         // With a button to start it from here, there is nothing to send the person to the Mac for.
         hintLabel.isHidden = (state != .notStarted && state != .exited) || !context.buttons.isEmpty
         hintLabel.text = state == .exited ? "Restart it on your Mac" : "Start it on your Mac"
         errorRow.set(name: portLabel("error"), count: context.mark.ports["error"] ?? 0, isLatest: context.mark.lastPort == "error")
+        let shownChips = [new.model, new.effort, new.permissionMode].compactMap { $0?.isEmpty == false ? $0 : nil }
+        for (i, chip) in chips.enumerated() {
+            chip.isHidden = i >= shownChips.count
+            if i < shownChips.count { chip.text = shownChips[i] }
+        }
+        let instructions = (new.instructions ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        instructionsLabel.text = instructions.isEmpty ? "No instructions yet" : instructions
+        instructionsLabel.textColor = instructions.isEmpty ? Palette.textFaint.platform : Theme.inkSecondary
+        let reply = context.lastReply?.trimmingCharacters(in: .whitespacesAndNewlines).replacingOccurrences(of: "\n", with: " ")
+        // Not started, and not to be started from here: the summary says where, as the terminal's place does.
+        // The hint comes first: a reply from an earlier run doesn't tell the person the agent has to be started again.
+        replyLabel.text = !hintLabel.isHidden ? hintLabel.text ?? "" : reply.map { "“\($0)”" } ?? ""
+        reasonLabel.text = context.terminalReason ?? ""
+        summaryButton.isHidden = !context.canFold
         let wantsBrowser = new.browser == true
         if wantsBrowser != (browserHalf != nil) {
             browserHalf?.removeFromSuperview()
@@ -860,19 +1031,68 @@ final class AgentCardView: CardView {
         let foot = CanvasGeometry.portRowHeight
         let above = max(0, content.bounds.height - foot)
         errorRow.frame = CGRect(x: 1, y: above, width: max(0, content.bounds.width - 2), height: foot)
-        var left = CGRect(x: 0, y: 0, width: content.bounds.width, height: above)
+        let showsTerminal = face == .terminal
+        // The terminal is laid out for the card's own size whichever face shows, so it keeps its size while hidden.
+        let own = showsTerminal || context.ownSize == .zero
+            ? content.bounds.size
+            : CGSize(width: context.ownSize.width, height: max(0, context.ownSize.height - CanvasGeometry.titleHeight))
+        let ownAbove = max(0, own.height - foot)
+        let stripHeight = Self.stripHeight
+        strip.frame = CGRect(x: 0, y: 0, width: content.bounds.width, height: stripHeight)
+        let fold = summaryButton.isHidden ? 0 : summaryButton.wanted
+        summaryButton.frame = CGRect(x: strip.bounds.width - 6 - fold, y: (stripHeight - CardButtonView.height) / 2, width: fold, height: CardButtonView.height)
+        reasonLabel.frame = CGRect(x: 10, y: 0, width: max(0, summaryButton.frame.minX - 16), height: stripHeight)
+        var left = CGRect(x: 0, y: stripHeight, width: own.width, height: max(0, ownAbove - stripHeight))
         if let browserHalf {
-            left.size.width = (content.bounds.width / 2).rounded()
-            browserRule.frame = CGRect(x: left.maxX, y: 0, width: 1, height: above)
-            browserHalf.frame = CGRect(x: left.maxX + 1, y: 0, width: content.bounds.width - left.maxX - 1, height: above)
+            left.size.width = (own.width / 2).rounded()
+            browserRule.frame = CGRect(x: left.maxX, y: left.minY, width: 1, height: left.height)
+            browserHalf.frame = CGRect(x: left.maxX + 1, y: left.minY, width: own.width - left.maxX - 1, height: left.height)
         }
         terminalHolder.frame = left
         terminal?.frame = terminalFrame
+        // Hidden, never taken out or resized: the session and its size don't change when the card's face does.
+        terminalHolder.isHidden = !showsTerminal
+        strip.isHidden = !showsTerminal
+        browserHalf?.isHidden = !showsTerminal
+        browserRule.isHidden = browserHalf == nil || !showsTerminal
+        summary.isHidden = showsTerminal
         let size = Self.expandSize
         expandIcon.frame = CGRect(x: titleBar.bounds.width - 8 - size, y: (CanvasGeometry.titleHeight - size) / 2, width: size, height: size)
         hintLabel.frame = left.insetBy(dx: 10, dy: 0)
-        layoutButtons(in: left.insetBy(dx: 10, dy: 0), centred: true)
+        hintLabel.isHidden = hintLabel.isHidden || !showsTerminal
+        if showsTerminal {
+            layoutButtons(in: left.insetBy(dx: 10, dy: 0), centred: true)
+        } else {
+            layoutSummary(in: CGRect(x: 0, y: 0, width: content.bounds.width, height: above))
+        }
         // A terminal put in the card later mustn't cover them.
         buttonViews.forEach(content.bringSubviewToFront)
+    }
+
+    /// The summary: the setting chips along the top, two lines of instructions, and a row at the bottom with the
+    /// latest reply, or the card's buttons, and Terminal.
+    private func layoutSummary(in area: CGRect) {
+        summary.frame = area
+        let inset: CGFloat = DS.Space.m, w = max(0, area.width - inset * 2)
+        var x = inset, y: CGFloat = DS.Space.s
+        var chipHeight: CGFloat = 0
+        for chip in chips where !chip.isHidden {
+            let wanted = chip.wanted
+            let width = min(wanted.width, max(0, inset + w - x))
+            chip.frame = CGRect(x: x, y: y, width: width, height: wanted.height)
+            x += width + DS.Space.xs
+            chipHeight = wanted.height
+        }
+        if chipHeight > 0 { y += chipHeight + DS.Space.tight }
+        let needed = instructionsLabel.sizeThatFits(CGSize(width: w, height: .greatestFiniteMagnitude)).height
+        instructionsLabel.frame = CGRect(x: inset, y: y, width: w, height: ceil(needed))
+        let rowY = area.height - DS.Space.s - CardButtonView.height
+        let terminalWidth = terminalButton.wanted
+        terminalButton.frame = CGRect(x: inset + w - terminalWidth, y: rowY, width: terminalWidth, height: CardButtonView.height)
+        let row = CGRect(x: inset, y: rowY, width: max(0, w - terminalWidth - DS.Space.s), height: CardButtonView.height)
+        // Starting or restarting the agent is offered on the summary, in place of the reply.
+        replyLabel.isHidden = !buttonViews.isEmpty
+        replyLabel.frame = row
+        layoutButtons(in: row)
     }
 }

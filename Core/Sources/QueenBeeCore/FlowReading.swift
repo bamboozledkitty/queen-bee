@@ -74,3 +74,10 @@ extension Flow {
         return true
     }
 }
+
+/// What an agent card last passed on in the run on show: the newest message on any link out of it. Nil when it has
+/// passed nothing on. A paired device isn't sent an agent's own latest reply, so its summary shows this instead,
+/// which misses a reply that nothing was linked to take on.
+public func latestReply(of cardID: String, in flow: Flow, messages: [String: [LinkMessage]]) -> String? {
+    flow.links(from: cardID).compactMap { messages[$0.id]?.last }.max { $0.date < $1.date }?.text
+}

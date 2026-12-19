@@ -59,6 +59,15 @@ final class CanvasModel {
     var showsMap = false
     /// The part of the canvas on screen, in canvas points, for the map to outline. Kept up to date while the map is on show.
     private(set) var visibleRect = CGRect.zero
+    /// The agent cards whose terminal the person opened on the card, by card id. This device's own, like the selection:
+    /// the Mac's canvas has its own.
+    private(set) var openTerminals: Set<String> = []
+    /// The agents whose sessions have been starting for a while, which may be Claude Code asking in the terminal
+    /// whether to trust the folder. Their cards show their terminal.
+    private(set) var slowToStart: Set<String> = []
+    @ObservationIgnored private var slowWatch = SlowStartWatch()
+    @ObservationIgnored private var slowCheck: Task<Void, Never>?
+    @ObservationIgnored private var notedSessions: [String: SessionState]?
     /// The flows whose "Describe the flow you want" note has been put away on this device, as "Build it by hand" does.
     var calloutPutAway: Set<String> = []
     /// A card Find went to in a flow that wasn't open: its flow, its id when known, and its name. It is selected and
@@ -91,6 +100,26 @@ final class CanvasModel {
         shownRevision = shownCount
     }
     #endif
+
+    /// Opens an agent card's terminal on the card, or folds it back to its summary.
+    func setTerminalOpen(_ open: Bool, forCard id: String) {
+        if open { openTerminals.insert(id) } else { openTerminals.remove(id) }
+    }
+
+    /// Times the sessions that are starting, and looks again when one of them would become slow.
+    func noteSessions(_ sessions: [String: SessionState], force: Bool = false) {
+        guard force || sessions != notedSessions else { return }
+        notedSessions = sessions
+        let seen = slowWatch.note(sessions, at: Date())
+        if seen.slow != slowToStart { slowToStart = seen.slow }
+        slowCheck?.cancel()
+        guard let next = seen.next else { return }
+        slowCheck = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(max(0, next.timeIntervalSinceNow) + 0.1))
+            guard !Task.isCancelled, let self else { return }
+            self.noteSessions(sessions, force: true)
+        }
+    }
 
     func select(_ new: Selection) {
         if selection != new { selection = new }

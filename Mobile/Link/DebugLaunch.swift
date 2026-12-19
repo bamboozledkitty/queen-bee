@@ -35,6 +35,10 @@ import UIKit
 ///                                       is selected. Without it the state says so, as `panel.showProblem`
 ///   -qbViewRun <n>                      once that flow has runs and none is going, put the nth on show, where
 ///                                       0 is the oldest the Mac has kept
+///   -qbOpenTerminal <card name>,…      once that flow is on the canvas, open each agent card's terminal on its card,
+///                                       as its Terminal button does, in place of its summary
+///   -qbTapFace <card name>              once that flow is on the canvas, tap the agent card's Terminal, or its Summary
+///                                       when its terminal is open, where a finger would
 ///   -qbExpand <card name>|orchestrator  once that session has a terminal, open it full screen
 ///   -qbKeys 1                           and with the keys out in place of the message box
 ///   -qbScrollBack <n>                   and scroll it back n lines, as a finger would
@@ -703,6 +707,17 @@ enum DebugLaunch {
         }
     }
 
+    private static var hasOpenedTerminals = false
+
+    /// Opens agent cards' terminals on their cards, once, before the flow is first drawn.
+    static func openNamedTerminals(_ model: CanvasModel, flow: Flow) {
+        guard !hasOpenedTerminals, let names = defaults.string(forKey: "qbOpenTerminal") else { return }
+        hasOpenedTerminals = true
+        for name in names.split(separator: ",") {
+            if let card = flow.cards.first(where: { $0.name == String(name) }) { model.setTerminalOpen(true, forCard: card.id) }
+        }
+    }
+
     private static var hasArranged = false
 
     /// Sets up the canvas the way a test asked, once, when the first flow has been put on it.
@@ -717,6 +732,20 @@ enum DebugLaunch {
             canvas.debugSetZoom(CGFloat(defaults.double(forKey: "qbZoom")))
         }
         if defaults.bool(forKey: "qbEdit") { canvas.client.setEditing(true) }
+        if let name = defaults.string(forKey: "qbTapFace"), let card = flow.cards.first(where: { $0.name == name }) {
+            Task { @MainActor in
+                // Once the canvas on screen has the card, laid out where the zoom put it. On an iPhone that can be a
+                // moment after the flow was first placed.
+                for _ in 0..<50 {
+                    try? await Task.sleep(for: .milliseconds(200))
+                    guard let view = model.view, let agent = view.cardViews[card.id] as? AgentCardView, view.window != nil else { continue }
+                    agent.layoutIfNeeded()
+                    guard let target = agent.faceTarget(zoom: view.scrollView.zoomScale) else { continue }
+                    view.tap(at: CGPoint(x: target.reach.midX, y: target.reach.midY))
+                    return
+                }
+            }
+        }
         guard let wanted = defaults.string(forKey: "qbSelect") else { return }
         if wanted.hasPrefix("link:"), let n = Int(wanted.dropFirst(5)), flow.links.indices.contains(n) {
             model.select(.link(flow.links[n].id))

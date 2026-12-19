@@ -23,3 +23,30 @@ public enum CardFace: Equatable, Sendable {
         return .summary
     }
 }
+
+extension CardFace {
+    /// How long a session may take to say it is ready before its card says so and shows its terminal.
+    public static let slowToStartAfter: TimeInterval = 20
+}
+
+/// Which agents have been starting for a while, worked out from the session states a paired device is sent. The Mac
+/// knows this from each session itself; a device only sees each state change, so it times them here.
+public struct SlowStartWatch: Equatable, Sendable {
+    /// When each session that is starting was first seen starting, by card id.
+    private var since: [String: Date] = [:]
+
+    public init() {}
+
+    /// Notes each session's state as of `now`.
+    /// - Returns: the cards slow to start, and when one that is starting now would become slow, to look again then.
+    public mutating func note(_ sessions: [String: SessionState], at now: Date) -> (slow: Set<String>, next: Date?) {
+        since = since.filter { sessions[$0.key] == .starting }
+        for (id, state) in sessions where state == .starting && since[id] == nil { since[id] = now }
+        var slow = Set<String>(), next: Date?
+        for (id, began) in since {
+            let due = began.addingTimeInterval(CardFace.slowToStartAfter)
+            if due <= now { slow.insert(id) } else { next = min(next ?? due, due) }
+        }
+        return (slow, next)
+    }
+}

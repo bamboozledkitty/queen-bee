@@ -199,7 +199,10 @@ final class LinkLayerView: UIView {
 
     private func restyle(_ strand: Strand) {
         let look = strand.look
-        let color = (look.isSelected ? Theme.select : look.isLive ? Theme.live : look.count > 0 ? Theme.passInk : Palette.textFaint.platform).cg(in: self)
+        var ui = look.isSelected ? Theme.select : look.isLive ? Theme.live : look.count > 0 ? Theme.passInk : Palette.textFaint.platform
+        // A way the run didn't go steps back, so the way it did go reads at a glance.
+        if !look.isSelected, look.isUntaken { ui = ui.withAlphaComponent(DS.Emphasis.dimmed) }
+        let color = ui.cg(in: self)
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         strand.line.strokeColor = color
